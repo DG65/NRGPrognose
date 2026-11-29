@@ -199,7 +199,7 @@
                 {
                     "type": "Label",
                     "name": "ExcludeVarsHint",
-                    "caption": "Heat pump, wallbox … (power, unit as above) are subtracted slot by slot. IMPORTANT: these variables must be archived — otherwise they cannot be subtracted (a note appears in the status)."
+                    "caption": "Heat pump, wallbox … (power, unit as above) are subtracted slot by slot. IMPORTANT: these variables must be archived — otherwise they cannot be subtracted (a note appears in the status). Only positive values are subtracted; negative values count as 0."
                 },
                 {
                     "type": "CheckBox",

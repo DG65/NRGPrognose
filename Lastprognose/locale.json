@@ -99,7 +99,6 @@
       "Form the uncertainty band (P10/P90) from": "Unsicherheitsband (P10/P90) bilden aus",
       "Hamburg": "Hamburg",
       "Heat pump device": "WP-Gerät",
-      "Heat pump, wallbox … (power, unit as above) are subtracted slot by slot. IMPORTANT: these variables must be archived — otherwise they cannot be subtracted (a note appears in the status).": "Wärmepumpe, Wallbox … (Leistung, Einheit wie oben) werden slotweise abgezogen. WICHTIG: Diese Variablen müssen archiviert sein — sonst können sie nicht abgezogen werden (Hinweis erscheint im Status).",
       "Heat pump/air conditioning: a separate forecast per device through temperature regression — heating (a + b·heating degree), cooling (a + c·cooling degree) or both (V curve, e.g. air-to-air heat pump). Needs the device power + outdoor temperature in the archive.": "Wärmepumpe/Klima: eigene Prognose je Gerät über Temperaturregression — Heizen (a + b·Heizgrad), Kühlen (a + c·Kühlgrad) oder beides (V-Kurve, z.B. Luft-Luft-WP). Braucht Gerät-Leistung + Außentemperatur im Archiv.",
       "Heating": "Heizen",
       "Heating + cooling": "Heizen + Kühlen",
@@ -333,7 +332,10 @@
       "The trial has ended. Forecasts and planning are paused until a license key is entered. Devices are not switched off and no data is deleted. Contact: %s": "Die Probezeit ist abgelaufen. Prognose und Planung pausieren, bis ein Lizenzschlüssel eingetragen ist. Es werden keine Geräte abgeschaltet und keine Daten gelöscht. Kontakt: %s",
       "License key present but cannot be verified (PHP sodium missing).": "Lizenzschlüssel vorhanden, kann aber nicht geprüft werden (PHP-Erweiterung sodium fehlt).",
       "License key (commercial use only)": "Lizenzschlüssel (nur gewerblich)",
-      "The license key belongs to a different Symcon license.": "Der Lizenzschlüssel gehört zu einer anderen Symcon-Lizenz."
+      "The license key belongs to a different Symcon license.": "Der Lizenzschlüssel gehört zu einer anderen Symcon-Lizenz.",
+      "Heat pump, wallbox … (power, unit as above) are subtracted slot by slot. IMPORTANT: these variables must be archived — otherwise they cannot be subtracted (a note appears in the status). Only positive values are subtracted; negative values count as 0.": "Wärmepumpe, Wallbox … (Leistung, Einheit wie oben) werden slotweise abgezogen. WICHTIG: Diese Variablen müssen archiviert sein — sonst können sie nicht abgezogen werden (Hinweis erscheint im Status). Abgezogen werden nur positive Werte; negative Werte zählen als 0.",
+      "Deduction variable #%d: %d negative value(s) per slot counted as 0": "Abzugsvariable #%d: %d negative(r) Wert(e) je Slot als 0 gewertet",
+      "🔌 Fixed: deduction list. Only positive values are subtracted from the house consumption now; a negative value (reversed sign, feed-in, noise around 0) used to ADD load and made the learned base load too high. Negative values count as 0.": "🔌 Korrigiert: Abzugsliste. Von der Hausverbrauchsvariable werden jetzt nur positive Werte abgezogen; ein negativer Wert (umgekehrtes Vorzeichen, Einspeisung, Rauschen um 0) addierte bisher Last und ließ die gelernte Grundlast zu hoch werden. Negative Werte zählen als 0."
     }
   }
 }

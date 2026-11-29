@@ -135,8 +135,9 @@ class Lastprognose extends IPSModule
     // Ausschluss (Punkt 3) war seit der Einführung fehlerhaft (schloss
     // ALLE Tage aus statt nur die betroffenen) und wurde erst mit dem
     // EMS-Events-Wrapper-Fix zuverlässig — Wortlaut entsprechend geschärft.
-    private const NEWS_VERSION = '0.29 (Build 173)';
+    private const NEWS_VERSION = '0.30 (Build 176)';
     private const NEWS_ITEMS = [
+        '🔌 Fixed: deduction list. Only positive values are subtracted from the house consumption now; a negative value (reversed sign, feed-in, noise around 0) used to ADD load and made the learned base load too high. Negative values count as 0.',
         '🔑 New: license for commercial use. If the plant (taken from the PV forecast module, otherwise from the EMS) is above 30 kWp PV power or 30 kW inverter power, it counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.',
         '🔤 Form: shorter field labels – the explanation now sits in its own line below the field instead of being cut off in the label (house consumption, presence, location, heating and cooling limit, devices …). Nothing changes in how the fields work.',
         '🏷️ Readable type in the object tree (German console): the module shows its full NRG-Stack name instead of the bare identifier.',
@@ -2118,9 +2119,14 @@ class Lastprognose extends IPSModule
         foreach ($this->subtractVarIds($mode) as $vid) {
             $sub = $this->dayProfile($vid, $ts);
             if ($sub === null) { continue; }
+            // Abgezogen wird nur der Verbrauch dieser Last: ein negativer Wert (umgekehrtes Vorzeichen, Einspeisung,
+            // Rauschen um 0) würde sonst Last HINZUFÜGEN und die Grundlast zu hoch lernen. Negatives zählt als 0.
+            $neg = 0;
             for ($s = 0; $s < $slots; $s++) {
-                $main[$s] = max(0.0, $main[$s] - $sub[$s]);
+                if ($sub[$s] < 0.0) { $neg++; }
+                $main[$s] = max(0.0, $main[$s] - max(0.0, $sub[$s]));
             }
+            if ($neg > 0) { $this->log(LFC_LOG_VERBOSE, $this->t('Deduction variable #%d: %d negative value(s) per slot counted as 0', $vid, $neg)); }
         }
         return $main;
     }

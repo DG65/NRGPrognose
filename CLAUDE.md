@@ -138,6 +138,9 @@ nur innerhalb derselben Major (blue'Log-Prinzip); fehlt das Feld, gilt `1.0`. Ge
   Korrektur, NICHT Ist / ausgelieferte Prognose; `factorBasis` = `rawModel`), `levelCorrectionApplied`
   = true bei Residuen-Modus 2 (ausgelieferte p50 enthält die Faktoren schon). Die Restabweichung
   der ausgelieferten Prognose steht in `bias`/`mape`. Pegel je Bucket auf 0,5…2,0 begrenzt.
+  Ab Vertrag 1.3 (Build 176, additiv): `measuredShare` (0..1) = Anteil der Anlage (kWp), dessen Leistung gemessen wird, gemittelt über die
+  ausgewerteten Tage; `null` = noch keine Auswertung. Unter 1 (nur ein Teil der Generatoren hat eine Leistungsvariable) wird das Soll
+  anteilig (kWp der gemessenen Generatoren) verglichen, `bias`/`mape`/`factor` beziehen sich darauf (Näherung: gleiche Ausbeute je kWp).
 
 Getrennte Familien sind Absicht: Ein Bruch von `GetForecast` darf InverterHub (nutzt `GetGenerators`)
 nicht fälschlich zur Deaktivierung zwingen.

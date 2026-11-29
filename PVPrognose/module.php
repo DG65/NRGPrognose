@@ -43,7 +43,7 @@ define('PVF_CONTRACT_ENERGYWINDOW', '1.3'); // GetEnergyWindow (1.2: +contractTy
 define('PVF_CONTRACT_TEMPERATURE', '1.0'); // GetTemperatureForecast (Außentemperatur-Tagesmittel, z. B. für die Lastprognose)
 // Neu 13.09.2026 (EMS' netzdienlicher Baustein B1, Mittagsspitze): strukturierte
 // Prognosegüte-Kennzahlen statt der bisherigen reinen Textausgabe in PVF_Accuracy.
-define('PVF_CONTRACT_ACCURACY', '1.2'); // GetAccuracy (1.1: +curveShape/slotLevelDays/slotLevelLegacyDays; 1.2: +factorBasis/levelCorrectionApplied)
+define('PVF_CONTRACT_ACCURACY', '1.3'); // GetAccuracy (1.1: +curveShape/slotLevelDays/slotLevelLegacyDays; 1.2: +factorBasis/levelCorrectionApplied; 1.3: +measuredShare)
 
 // Horizont: gültige Offsets für GetForecast() sind 0..PVF_MAX_OFFSET (0=heute).
 // Von der kostenlosen Open-Meteo-/Forecast.Solar-/Solcast-Anbindung her wären
@@ -138,8 +138,10 @@ class PVPrognose extends IPSModule
     // „Was ist neu"-Banner — Vergleich läuft gegen den STRING NEWS_VERSION,
     // jede Erhöhung zeigt den Banner erneut, bis bestätigt. Nur bei
     // nutzerrelevanten Änderungsrunden hochziehen, nicht bei jedem Patch.
-    private const NEWS_VERSION = '0.29 (Build 173)';
+    private const NEWS_VERSION = '0.30 (Build 176)';
     private const NEWS_ITEMS = [
+        '📊 Fixed: a plant where only some generators have a measured power. The forecast accuracy compared the forecast of the WHOLE plant with the power of only the measured generators, so the forecast looked too high (bias) and the level correction (residuals) could turn the whole forecast down. Now the forecast is compared proportionally (by the kWp of the measured generators) and the line “Accuracy” says so. It is an approximation: it assumes the same yield per kWp for all generators.',
+        '🧭 The warning in the azimuth converter is more precise: “That is north” stays for real north, an orientation in between (for example north-west, 138°) now says “close to north”.',
         '🔑 New: license for commercial use. A plant above 30 kWp PV power or 30 kW inverter power (field “AC power of the plant”) counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.',
         '🧩 Fixed: several orientations on one inverter (question from the forum, thanks!). If one power variable was entered in several generator rows, it was counted several times in the forecast accuracy and the self-calibration compared it with only one row. Now it counts once, the self-calibration skips such rows, and the line “Archive” warns. For an inverter with several orientations, enter its power in only one row and switch “Calibrate” off there.',
         '⚡ New: AC power of the plant (suggestion from the forum, thanks!). If the DC power of the generators is clearly higher than the inverters’ AC power (for example 2.1 MWp on 1.8 MW), enter the AC power under the generator list: the forecast then stays at or below it, which lowers the midday peaks on sunny days. Days on which the plant reaches the limit are left out of the self-calibration. Default 0 = no limit, nothing changes for existing installations.',
@@ -816,7 +818,10 @@ class PVPrognose extends IPSModule
         $shown = (abs($ours - round($ours)) < 0.05) ? (string)(int)round($ours) : (string)$ours;
         $line = $this->t('In this module the value is %s° (%s). Enter this value in the “Azimuth” column of the generator list.', $shown, $this->azimuthDirection($ours));
         if (abs($ours) > 135.0 && $this->ReadPropertyFloat('PVF_Latitude') >= 0.0) {
-            $line .= ' ' . $this->t('⚠️ That is north. Check whether the system really faces north.');
+            // Wie azimuthDirection(): ab 157,5° heißt die Richtung „Norden“, davor „Nordwest/Nordost“ („nahe Norden“).
+            $line .= ' ' . ((abs($ours) > 157.5)
+                ? $this->t('⚠️ That is north. Check whether the system really faces north.')
+                : $this->t('⚠️ That is close to north. Check whether the system really faces this way.'));
         }
         return $line;
     }
@@ -2207,6 +2212,10 @@ class PVPrognose extends IPSModule
             'bias'                 => $detail['bias'] ?? null,
             'mape'                 => $detail['mape'] ?? null,
             'updated'              => $detail['updated'] ?? 0,
+            // Vertrag 1.3 (additiv): Anteil der Anlage (kWp), dessen Leistung gemessen wird, gemittelt über die
+            // ausgewerteten Tage (1 = alles; null = noch keine Auswertung). Unter 1 vergleicht das Modul die Prognose
+            // anteilig (Näherung gleicher Ausbeute je kWp), bias/mape/factor sind darauf bezogen.
+            'measuredShare'        => $detail['measuredShare'] ?? null,
             'byDaylightFraction'   => $byDaylightFraction,
             // Übergangs-Marker (additiv, Vertrag 1.1): Kurvenform der aktuellen Prognose (2 = seit
             // Build 115 Stundenmittel auf Stundenmitte; 1 = Stundenbeginn / Punktwert-Quellen), Tage,
@@ -2245,6 +2254,18 @@ class PVPrognose extends IPSModule
             return;
         }
 
+        // Teilweise gemessene Anlage: Die Prognose gilt für ALLE Generatoren, gemessen wird nur, was eine
+        // Leistungsvariable hat. Ohne Ausgleich wäre die Prognose scheinbar zu hoch (Bias) und die Pegelkorrektur
+        // würde die ganze Anlage herunterregeln (Forum Slummi, 29.11.2026). Deshalb wird je Tag das Soll mit dem
+        // kWp-Anteil der tatsächlich gemessenen Generatoren multipliziert (Näherung: gleiche Ausbeute je kWp).
+        $varKwp = []; $totalKwp = 0.0;
+        foreach ($this->pvGenerators() as $g) {
+            $kwp = max(0.0, (float)$g['kwp']);
+            $totalKwp += $kwp;
+            if ($g['powervar'] > 0 && IPS_VariableExists($g['powervar'])) { $varKwp[$g['powervar']] = ($varKwp[$g['powervar']] ?? 0.0) + $kwp; }
+        }
+        $shareSum = 0.0; $shareDays = 0;
+
         $slots  = $this->slots();
         $errs   = [];   // Tages-kWh-Fehler (%) → Bias/MAPE
         $bucketRatios = array_fill(0, self::PVF_RESIDUAL_BUCKETS, []); // je Tagesanteil-Bucket, alle Tage (Band)
@@ -2277,14 +2298,20 @@ class PVPrognose extends IPSModule
             $prof = (is_array($sp) && count($sp) === $slots) ? $this->measuredProfile($ts, $slots) : null;
             if ($prof !== null && $this->hasNightArtifact($prof, $sp)) { $corrupted++; continue; }
 
-            $ist = 0.0; $any = false;
+            $ist = 0.0; $any = false; $measuredKwp = 0.0;
             foreach ($gens as $vid) {
                 $k = $this->measuredKwh($vid, $ts);
-                if ($k !== null) { $ist += $k; $any = true; }
+                if ($k !== null) { $ist += $k; $any = true; $measuredKwp += $varKwp[$vid] ?? 0.0; }
             }
             if (!$any) { $noMeas++; continue; }
             if ($ist < 0.5) { $lowMeas++; continue; }
-            $errs[] = ($soll - $ist) / $ist * 100.0;
+            // Anteil der Anlage, der an diesem Tag gemessen wurde (1 = alles; unbekannte Größe zählt als alles).
+            $share = ($totalKwp > 0.0 && $measuredKwp > 0.0) ? min(1.0, $measuredKwp / $totalKwp) : 1.0;
+            $scale = ($share < 0.999) ? $share : 1.0;
+            $sollPart = $soll * $scale;
+            $errs[] = ($sollPart - $ist) / $ist * 100.0;
+            $shareSum += $share; $shareDays++;
+            $scaleArr = function ($a) use ($scale) { return ($scale === 1.0 || !is_array($a)) ? $a : array_map(function ($v) use ($scale) { return (float)$v * $scale; }, $a); };
 
             if ($prof === null) { continue; }
             // Slot-Ebene (Residuen/byDaylightFraction) nur aus Snapshots mit der HEUTIGEN Kurvenform
@@ -2294,14 +2321,14 @@ class PVPrognose extends IPSModule
             if (!$this->slotLevelEligible($snaps[$date], $slots)) {
                 $legacyDays++;
                 // Nur fürs Übergangsband: Ist / ausgelieferte Prognose (alte Form), nur das relative Band zählt.
-                $ld = $this->daySlotRatios($sp, $prof);
+                $ld = $this->daySlotRatios($scaleArr($sp), $prof);
                 if ($ld !== null) {
                     foreach ($ld['ratios'] as $b => $vals) { foreach ($vals as $v) { $legacyBucket[$b][] = $v; } }
                     $legacyUsed++;
                 }
                 continue;
             }
-            $day = $this->daySlotRatios($snaps[$date]['p50raw'], $prof);
+            $day = $this->daySlotRatios($scaleArr($snaps[$date]['p50raw']), $prof);
             if ($day === null) { continue; }
             foreach ($day['ratios'] as $b => $vals) {
                 foreach ($vals as $v) {
@@ -2341,17 +2368,18 @@ class PVPrognose extends IPSModule
             $this->SetValue('PVF_Accuracy', $txt);
             $this->WriteAttributeString('PVF_AccuracyDetail', json_encode([
                 'days' => 0, 'excludedSpecialEvent' => $excluded, 'excludedArchiveFault' => $corrupted,
-                'bias' => null, 'mape' => null, 'updated' => time(),
+                'bias' => null, 'mape' => null, 'updated' => time(), 'measuredShare' => null,
                 'slotLevelDays' => $rDays, 'slotLevelLegacyDays' => $legacyDays, 'slotLevelNoisyDays' => $noisyDays,
             ]));
             return;
         }
         $bias = array_sum($errs) / count($errs);
         $mape = array_sum(array_map('abs', $errs)) / count($errs);
+        $avgShare = ($shareDays > 0) ? $shareSum / $shareDays : 1.0;
         $this->SetValue('PVF_ErrorMAPE', round($mape, 1));
         $this->WriteAttributeString('PVF_AccuracyDetail', json_encode([
             'days' => count($errs), 'excludedSpecialEvent' => $excluded, 'excludedArchiveFault' => $corrupted,
-            'bias' => round($bias, 2), 'mape' => round($mape, 2), 'updated' => time(),
+            'bias' => round($bias, 2), 'mape' => round($mape, 2), 'updated' => time(), 'measuredShare' => round($avgShare, 3),
             'slotLevelDays' => $rDays, 'slotLevelLegacyDays' => $legacyDays, 'slotLevelNoisyDays' => $noisyDays,
         ]));
         $txt = $this->t('%d days: bias %+.1f %% · |Ø error| %.1f %%', count($errs), $bias, $mape);
@@ -2371,6 +2399,9 @@ class PVPrognose extends IPSModule
         }
         if ($noisyDays > 0) {
             $txt .= ' | ' . $this->t('%d changeable-weather day(s) do not count for the level', $noisyDays);
+        }
+        if ($avgShare < 0.999) {
+            $txt .= ' | ' . $this->t('ℹ️ only %d %% of the plant (by kWp) has a measured power: the forecast is compared proportionally (approximation)', (int)round($avgShare * 100));
         }
         if ($this->specialEventsVersionMismatch !== null) {
             $txt .= ' | ' . $this->t('⚠️ EMS contract %s not supported (major %d expected) — special-effect exclusion inactive, check for a module update',
