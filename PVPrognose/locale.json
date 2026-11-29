@@ -394,11 +394,6 @@
       "It is converted into the convention of this module, the summary shows the result.": "Sie wird in die Zählweise dieses Moduls umgerechnet, die Zusammenfassung zeigt das Ergebnis.",
       "Measured power (optional)": "Gemessene Leistung (optional)",
       "Archived power of the inverter in W or kW. Only needed for the self-calibration and the forecast accuracy. For an inverter with several orientations select it for only one generator.": "Archivierte Leistung des Wechselrichters in W oder kW. Nur für die Selbstkalibrierung und die Prognosegüte nötig. Bei einem Wechselrichter mit mehreren Ausrichtungen wähle sie nur bei einem Generator.",
-      "Another generator?": "Noch ein Generator?",
-      "Does your plant have more roof areas or MPP trackers with a different direction or tilt?": "Hat deine Anlage weitere Dachflächen oder MPP-Tracker mit anderer Ausrichtung oder Neigung?",
-      "More generators": "Weitere Generatoren",
-      "No, continue": "Nein, weiter",
-      "Yes, add another generator": "Ja, noch einen Generator hinzufügen",
       "Optional: if the DC power of the generators is clearly higher than the AC power of the inverters (for example 2.1 MWp on 1.8 MW), enter the AC power. The forecast then stays at or below it. 0 = no limit.": "Optional: Liegt die DC-Leistung der Generatoren deutlich über der AC-Leistung der Wechselrichter (zum Beispiel 2,1 MWp an 1,8 MW), trage die AC-Leistung ein. Die Prognose bleibt dann bei höchstens diesem Wert. 0 = keine Begrenzung.",
       "Summary": "Zusammenfassung",
       "Setup assistant: add generators": "Einrichtungsassistent: Generatoren",
@@ -407,7 +402,8 @@
       "Setup assistant": "Einrichtungsassistent",
       "Location": "Standort",
       "🧙 New: setup assistant (Symcon 9.1 or newer). Under “PV generators” a new button leads step by step through the location, the generators (name, power, tilt and direction, also from a program that counts differently, with an optional measured power), further generators and the AC power. At the end the entries are only written into the form; nothing is saved until you press “Apply changes”. With an older Symcon version the form stays as it is.": "🧙 Neu: Einrichtungsassistent (ab Symcon 9.1). Unter „PV-Generatoren“ führt ein neuer Knopf Schritt für Schritt durch den Standort, die Generatoren (Name, Leistung, Neigung und Richtung, auch aus einem Programm mit anderer Zählweise, mit optionaler gemessener Leistung), weitere Generatoren und die AC-Leistung. Am Ende werden die Angaben nur ins Formular geschrieben; gespeichert wird erst, wenn du „Änderungen übernehmen“ drückst. Mit einer älteren Symcon-Version bleibt das Formular, wie es ist.",
-      "(⚠️ not archived: the self-calibration and the forecast accuracy cannot use it until logging is switched on in the Archive)": "(⚠️ nicht archiviert: Selbstkalibrierung und Prognosegüte können sie erst nutzen, wenn im Archiv die Protokollierung eingeschaltet ist)"
+      "(⚠️ not archived: the self-calibration and the forecast accuracy cannot use it until logging is switched on in the Archive)": "(⚠️ nicht archiviert: Selbstkalibrierung und Prognosegüte können sie erst nutzen, wenn im Archiv die Protokollierung eingeschaltet ist)",
+      "Another generator after this one": "Danach noch ein Generator"
     }
   }
 }

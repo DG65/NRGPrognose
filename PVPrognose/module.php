@@ -938,11 +938,11 @@ class PVPrognose extends IPSModule
             'PowerVar' => ($powerVar > 0 && IPS_VariableExists($powerVar)) ? $powerVar : 0,
         ];
         $this->wizardSave($b);
-        // Felder für einen weiteren Generator vorbereiten (die Seitenauswahl hängt nicht von ihnen ab)
+        // Felder für einen weiteren Generator vorbereiten. Nur einfache Felder (Text, Zahl) werden gesetzt: die Auswahl der
+        // Messvariable per UpdateFormField zu setzen warf in der Console „Cannot create property 'index_' on string“
+        // (Dietmar, 30.11.2026), und die Seitenauswahl hängt bewusst nicht von diesen Feldern ab.
         $this->UpdateFormField('WizardName', 'value', $this->t('Generator %d', count($this->pvGenerators()) + count($b['rows']) + 1));
         $this->UpdateFormField('WizardKwp', 'value', 0);
-        $this->UpdateFormField('WizardPowerVar', 'value', 0);
-        $this->UpdateFormField('WizardNext', 'value', 'ac');
     }
 
     /** Seite „Generator“, „Zurück“: nimmt den zuletzt abgelegten Generator wieder heraus. */
@@ -1048,23 +1048,13 @@ class PVPrognose extends IPSModule
                     ['type' => 'Label', 'name' => 'WizardAzValueHint', 'caption' => 'It is converted into the convention of this module, the summary shows the result.'],
                     ['type' => 'SelectVariable', 'name' => 'WizardPowerVar', 'caption' => 'Measured power (optional)'],
                     ['type' => 'Label', 'name' => 'WizardPowerVarHint', 'caption' => 'Archived power of the inverter in W or kW. Only needed for the self-calibration and the forecast accuracy. For an inverter with several orientations select it for only one generator.'],
+                    ['type' => 'CheckBox', 'name' => 'WizardMore', 'caption' => 'Another generator after this one', 'value' => false],
                 ],
                 'validate' => 'return PVF_WizardValidateGenerator($id, $WizardName, $WizardKwp, $WizardTilt, $WizardAzSource, $WizardAzValue, $WizardPowerVar);',
                 'onConfirm' => 'PVF_WizardAddGenerator($id, $WizardName, $WizardKwp, $WizardTilt, $WizardAzSource, $WizardAzValue, $WizardPowerVar);',
                 'onUndo' => 'PVF_WizardUndoGenerator($id);',
-                'nextPage' => 'more',
-            ],
-            [
-                'name' => 'more',
-                'caption' => 'Another generator?',
-                'items' => [
-                    ['type' => 'Label', 'caption' => 'Does your plant have more roof areas or MPP trackers with a different direction or tilt?'],
-                    ['type' => 'RadioButtonGroup', 'name' => 'WizardNext', 'caption' => 'More generators', 'value' => 'ac', 'options' => [
-                        ['caption' => 'No, continue', 'value' => 'ac'],
-                        ['caption' => 'Yes, add another generator', 'value' => 'generator'],
-                    ]],
-                ],
-                'nextPage' => 'return $WizardNext;',
+                // Mit dem Kontrollkästchen beginnt die Seite für den nächsten Generator von vorn, sonst geht es zur AC-Leistung.
+                'nextPage' => "return \$WizardMore ? 'generator' : 'ac';",
             ],
             [
                 'name' => 'ac',
