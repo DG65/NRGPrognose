@@ -10,7 +10,8 @@ declare(strict_types=1);
  * PV-Prognose, Lastprognose, EMS-Planung; alle anderen Module zeigen nur den Hinweis).
  *
  * Schlüssel: "NRG1." . base64url(payload-JSON) . "." . base64url(Ed25519-Signatur über payload-JSON)
- * Payload: {"lic":"Name","major":1,"updatesUntil":"2027-12-31","issued":"2026-11-29","id":"…"}
+ * Payload: {"lic":"Name","major":1,"updatesUntil":"2027-12-31","issued":"2026-11-29","id":"…","sym":"…"}
+ *   sym          = optional, bindet an die Symcon-Lizenz (sha256 des Lizenznehmers, gekürzt)
  *   major        = dauerhaft lizenziert für alle Releases bis einschließlich dieser Hauptversion
  *   updatesUntil = Subskription: zusätzlich jedes Release mit Datum <= diesem Tag (optional)
  * Prüfung offline, ein Schlüssel gilt für den ganzen Stack (kein Bundle-Bezug, bundle nur für Text/Log).
@@ -20,7 +21,7 @@ declare(strict_types=1);
 if (!class_exists('NRGLicense', false)) {
     class NRGLicense
     {
-        public const VERSION = '1.1.1';
+        public const VERSION = '1.2.0';
         public const LIMIT_KWP = 30.0;
         public const LIMIT_KW = 30.0;
         public const TRIAL_DAYS = 30;
@@ -109,7 +110,16 @@ if (!class_exists('NRGLicense', false)) {
                 return $out;
             }
 
-            $libMajor = (int) explode('.', $libVersion)[0];
+            // Bindung an die Symcon-Lizenz (optional, Feld "sym" = erste 16 Hex-Zeichen von sha256(Lizenznehmer klein)).
+        if (isset($payload['sym']) && function_exists('IPS_GetLicensee')) {
+            $own = substr(hash('sha256', strtolower(trim((string) @IPS_GetLicensee()))), 0, 16);
+            if (!hash_equals((string) $payload['sym'], $own)) {
+                $out['error'] = 'The licence key belongs to a different Symcon licence.';
+                return $out;
+            }
+        }
+
+        $libMajor = (int) explode('.', $libVersion)[0];
             $major = (int) ($payload['major'] ?? -1);
             if ($libMajor <= $major) {
                 $out['ok'] = true;

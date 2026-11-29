@@ -1200,6 +1200,7 @@ class Lastprognose extends IPSModule
     private function licenseKeyError(array $info): string
     {
         if (!preg_match('/; (The licen[cs]e key [^;]*)$/', (string)$info['reason'], $m)) { return ''; }
+        if (strpos($m[1], 'different Symcon licen') !== false) { return $this->t('The license key belongs to a different Symcon license.'); }
         if (preg_match('/covers version (\d+)\.x only/', $m[1], $v)) {
             return $this->t('The license key covers version %d.x only.', (int)$v[1]);
         }

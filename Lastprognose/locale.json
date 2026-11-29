@@ -332,7 +332,8 @@
       "This system exceeds the private-use limit (PV over 30 kWp or inverter over 30 kW). Commercial use requires a license. Trial: %d days left. Contact: %s": "Diese Anlage liegt über der Grenze für private Nutzung (PV über 30 kWp oder Wechselrichter über 30 kW). Für gewerbliche Nutzung ist eine Lizenz nötig. Probezeit: noch %d Tage. Kontakt: %s",
       "The trial has ended. Forecasts and planning are paused until a license key is entered. Devices are not switched off and no data is deleted. Contact: %s": "Die Probezeit ist abgelaufen. Prognose und Planung pausieren, bis ein Lizenzschlüssel eingetragen ist. Es werden keine Geräte abgeschaltet und keine Daten gelöscht. Kontakt: %s",
       "License key present but cannot be verified (PHP sodium missing).": "Lizenzschlüssel vorhanden, kann aber nicht geprüft werden (PHP-Erweiterung sodium fehlt).",
-      "License key (commercial use only)": "Lizenzschlüssel (nur gewerblich)"
+      "License key (commercial use only)": "Lizenzschlüssel (nur gewerblich)",
+      "The license key belongs to a different Symcon license.": "Der Lizenzschlüssel gehört zu einer anderen Symcon-Lizenz."
     }
   }
 }
