@@ -3,7 +3,7 @@
 # PV-Prognose
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Modul Version](https://img.shields.io/badge/Modul_Version-0.27-blue)
+![Modul Version](https://img.shields.io/badge/Modul_Version-0.28-blue)
 ![Symcon Version](https://img.shields.io/badge/Symcon_Version-9.0%2B-blue)
 ![License](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-lightgrey)
 [![Check Style](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml)
@@ -17,7 +17,7 @@ eine Wetter-/Solar-API. Liefert JSON-Profile zur direkten Nutzung durch ein EMS.
 Für jeden Generator wird aus **Neigung**, **Azimut** und **kWp** mit den Einstrahlungsdaten einer
 API die erwartete Leistung berechnet; alle Generatoren werden zur Gesamt-PV summiert.
 
-**Azimut-Konvention:** 0° = Süd, −90° = Ost, +90° = West, ±180° = Nord.
+**Azimut-Konvention:** 0° = Süd, −90° = Ost, +90° = West, ±180° = Nord. Andere Programme zählen anders (Home Assistant „Open-Meteo Solar Forecast“ wie der Kompass mit 180° = Süd, Solcast gegen den Uhrzeigersinn von Norden aus mit West = +90°). Unter der Generatorliste rechnet der Knopf „Azimut aus anderem Programm umrechnen“ solche Werte um; eine Statuszeile zeigt die Ausrichtung und warnt, wenn die Generatoren nach Norden zeigen. Der Knopf „Anlage mit PVGIS prüfen“ vergleicht die gespeicherten Generatoren mit PVGIS (Europäische Kommission): erwarteter Jahresertrag, beste Ausrichtung am Standort und, wenn die Leistung archiviert ist, der gemessene Ertrag der letzten 365 Tage. **Datenschutz:** Standort, Leistung, Neigung und Azimut gehen nur dann an `re.jrc.ec.europa.eu`, wenn du den Knopf drückst; es gibt keinen Hintergrundabruf, und es wird nichts verändert. Liegt die DC-Leistung der Generatoren deutlich über der AC-Leistung der Wechselrichter (z. B. 2,1 MWp an 1,8 MW), trägst du unter der Generatorliste die **AC-Leistung der Anlage** ein: Die Prognose bleibt dann bei höchstens diesem Wert, Tage an der Grenze zählen nicht für die Selbstkalibrierung. Standard 0 = keine Begrenzung.
 **Neigung:** 0° = flach, 90° = senkrecht (typisches Satteldach 30–45°).
 
 ## Datenquellen

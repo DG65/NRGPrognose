@@ -133,8 +133,12 @@ class PVPrognose extends IPSModule
     // „Was ist neu"-Banner — Vergleich läuft gegen den STRING NEWS_VERSION,
     // jede Erhöhung zeigt den Banner erneut, bis bestätigt. Nur bei
     // nutzerrelevanten Änderungsrunden hochziehen, nicht bei jedem Patch.
-    private const NEWS_VERSION = '0.27 (Build 171)';
+    private const NEWS_VERSION = '0.28 (Build 172)';
     private const NEWS_ITEMS = [
+        '🧩 Fixed: several orientations on one inverter (question from the forum, thanks!). If one power variable was entered in several generator rows, it was counted several times in the forecast accuracy and the self-calibration compared it with only one row. Now it counts once, the self-calibration skips such rows, and the line “Archive” warns. For an inverter with several orientations, enter its power in only one row and switch “Calibrate” off there.',
+        '⚡ New: AC power of the plant (suggestion from the forum, thanks!). If the DC power of the generators is clearly higher than the inverters’ AC power (for example 2.1 MWp on 1.8 MW), enter the AC power under the generator list: the forecast then stays at or below it, which lowers the midday peaks on sunny days. Days on which the plant reaches the limit are left out of the self-calibration. Default 0 = no limit, nothing changes for existing installations.',
+        '🔍 New: plant check with PVGIS (suggestion from the forum, thanks!). The button “Check plant with PVGIS” under the generator list compares your saved generators with PVGIS of the European Commission: the expected yield of a typical year, the best orientation at your location and how close yours is to it. With a wrong azimuth (for example 180° copied from another program) it warns. If the measured power is archived, the measured yield of the last 365 days is compared as well. Only on a button press, location, power, tilt and azimuth are sent to PVGIS; nothing is changed and the forecast stays untouched.',
+        '🔄 New: azimuth converter under the generator list (note from the forum, thanks!). Other programs count the direction of a roof differently, for example Home Assistant “Open-Meteo Solar Forecast” (compass, 180° = south) or Solcast (counter-clockwise from north, west = +90°). Pick how the other program counts, enter its value and press “Convert”; you get the value for this module (0° = south) and the compass direction. The result is not written for you, you enter it in the “Azimuth” column.',
         '🧭 New in the form: a line under the generator list shows which direction your generators face and warns if they point north (question from the forum, thanks!). In this module 0° = south, −90° = east, +90° = west, ±180° = north; some programs count 180° = south. Taken over unchanged, the system would face north for the module and the forecast would come out at a fraction of the real value.',
         '↔️ The selection “Form the uncertainty band from” is wider and its options are shorter (note from the forum, thanks!): “Forecast errors: band only” and “Forecast errors: band + level”. How they work is unchanged.',
         '📍 Latitude and longitude now take 6 decimal places (suggestion from the forum, thanks!). For the weather data 4 places are enough, but a more exact position is no longer cut off.',
@@ -213,6 +217,9 @@ class PVPrognose extends IPSModule
         $this->RegisterPropertyFloat(  'PVF_Longitude',     9.0);
         $this->RegisterPropertyFloat(  'PVF_PR',            0.85);   // Performance-Ratio (Open-Meteo)
         $this->RegisterPropertyFloat(  'PVF_TempCoeff',     -0.40);  // %/K (Open-Meteo, 0 = aus)
+        // AC-Begrenzung der Anlage (Wechselrichter- bzw. Netzanschlussleistung, kW, 0 = aus): Die Gesamtprognose
+        // überschreitet sie nicht (bluecontrol, Forum 28.11.2026: 2,1 MWp DC an 1,8 MW AC).
+        $this->RegisterPropertyFloat(  'PVF_ACLimit',       0.0);
         $this->RegisterPropertyString( 'PVF_SolcastKey',    '');
         // Solcast-Kontingent (Forum lungo, 13.10.2026): Abrufe nur bei Tageslicht (Sonnenaufgang/-untergang aus
         // Breiten-/Längengrad, mit Versatz) und höchstens N echte Abrufe pro Tag. Nachts und bei erreichtem
@@ -344,6 +351,10 @@ class PVPrognose extends IPSModule
         $lines = $this->connectionStatusLines();
         foreach ($lines as $name => $caption) {
             $this->patchElementByName($form['elements'], $name, ['caption' => $caption, 'color' => $this->lineColor($caption)]);
+        }
+        // Ohne AC-Grenze gibt es nichts zu melden: die Zeile bleibt dann ausgeblendet statt leer zu stehen.
+        if (($lines['ConnStatusACLimit'] ?? '') === '') {
+            $this->patchElementByName($form['elements'], 'ConnStatusACLimit', ['visible' => false]);
         }
         // Einheit kommt automatisch (🔗): Eingabefeld nicht leer stehen lassen (SUITE.md „Eingabefeld
         // ersetzen"). Die Erkennung über Größenordnung kann bei großen kW-Anlagen irren, deshalb bleibt
@@ -578,6 +589,7 @@ class PVPrognose extends IPSModule
             'ConnStatusUnit'    => 'unitStatusLine',
             'ConnStatusSign'    => 'signStatusLine',
             'ConnStatusAzimuth' => 'azimuthStatusLine',
+            'ConnStatusACLimit' => 'acLimitStatusLine',
             'ConnStatusSolcast' => 'solcastStatusLine',
             'ConnStatusSolcastBudget' => 'solcastBudgetStatusLine',
             'ConnStatusEms'     => 'emsStatusLine',
@@ -626,7 +638,28 @@ class PVPrognose extends IPSModule
         if (count($missing) > 0) {
             return '⚠️ ' . $this->t('%s, but without usable measured values for: %s – enable archiving there, otherwise this generator is not calibrated.', $head, implode(', ', $missing));
         }
+        $shared = $this->sharedPowerVars();
+        if (count($shared) > 0) {
+            $names = [];
+            foreach ($shared as $vid => $list) { $names[] = implode(' + ', $list) . ' (#' . $vid . ')'; }
+            return '⚠️ ' . $this->t('%s. The same power variable is entered for several generators: %s. For the forecast accuracy it counts once; the self-calibration skips these generators (switch “Calibrate” off there). With several orientations on one inverter, enter the variable in only one row.', $head, implode('; ', $names));
+        }
         return '✅ ' . $this->t('%s. Taken over: measured power of %d generator(s) for self-calibration and forecast accuracy.', $head, count($vars));
+    }
+
+    /**
+     * Leistungsvariablen, die in mehr als einer Generatorzeile stehen: [Variablen-ID => [Zeilennamen]]. Typisch: ein
+     * Wechselrichter mit mehreren Ausrichtungen und nur einer Gesamtleistung (Forum Slummi, 29.11.2026). Die Messung
+     * gehört dann keiner einzelnen Zeile; sie darf für die Prognosegüte nur einmal zählen und taugt nicht zur
+     * zeilenweisen Selbstkalibrierung.
+     */
+    private function sharedPowerVars(): array
+    {
+        $by = [];
+        foreach ($this->pvGenerators() as $g) {
+            if ($g['powervar'] > 0) { $by[$g['powervar']][] = ($g['name'] !== '') ? $g['name'] : $this->t('Generator'); }
+        }
+        return array_filter($by, function ($l) { return count($l) > 1; });
     }
 
     /** Einheit (W/kW) je gemessener Leistungsvariable, mit Quelle der Erkennung. */
@@ -700,12 +733,191 @@ class PVPrognose extends IPSModule
         if ($strength < 0.35) {
             return $this->t('ℹ️ Azimuth: the generators face in different directions (%s).', $legend);
         }
+        return $this->t('ℹ️ Azimuth: the generators face %s (about %d°; %s).', $this->azimuthDirection($mean), $deg, $legend);
+    }
+
+    /**
+     * Statuszeile zur AC-Grenze (leer ohne Grenze). Warnt bei unplausiblen Werten (z. B. W statt kW eingetragen) und sagt,
+     * ob die Grenze überhaupt wirken kann (nur wenn die DC-Leistung höher ist).
+     */
+    private function acLimitStatusLine(): string
+    {
+        $lim = $this->ReadPropertyFloat('PVF_ACLimit');
+        if (!is_finite($lim) || $lim <= 0.0) { return ''; }
+        $kwp = 0.0;
+        foreach ($this->pvGenerators() as $g) { $kwp += max(0.0, (float)$g['kwp']); }
+        if ($kwp <= 0.0) {
+            return $this->t('ℹ️ AC power: %s kW is set, but no generator with kWp is entered yet.', $this->shortNumber($lim));
+        }
+        if ($lim < 0.2 * $kwp) {
+            return $this->t('⚠️ AC power: %s kW is far below the DC power of %s kWp (a fifth or less). Is the value entered in kW?', $this->shortNumber($lim), $this->shortNumber($kwp));
+        }
+        if ($lim >= $kwp) {
+            return $this->t('ℹ️ AC power: %s kW is not below the DC power of %s kWp, so it never limits the forecast.', $this->shortNumber($lim), $this->shortNumber($kwp));
+        }
+        return $this->t('✅ AC power: the forecast stays at or below %s kW (DC power %s kWp, ratio %s). Days at the limit are left out of the self-calibration.', $this->shortNumber($lim), $this->shortNumber($kwp), $this->shortNumber($kwp / $lim));
+    }
+
+    /** Himmelsrichtung zu einem Azimut dieses Moduls (0° = Süd, Ost negativ, West positiv, ±180° = Nord). */
+    private function azimuthDirection(float $az): string
+    {
         // Sektoren zu 45° um 0° (Süd), 45° (Südwest/-ost), 90° (West/Ost), 135° (Nordwest/-ost), 180° (Nord)
-        $sectors = ($mean < 0)
+        $sectors = ($az < 0)
             ? [$this->t('south'), $this->t('south-east'), $this->t('east'), $this->t('north-east'), $this->t('north')]
             : [$this->t('south'), $this->t('south-west'), $this->t('west'), $this->t('north-west'), $this->t('north')];
-        $dir = $sectors[min(4, (int)floor((abs($mean) + 22.5) / 45.0))];
-        return $this->t('ℹ️ Azimuth: the generators face %s (about %d°; %s).', $dir, $deg, $legend);
+        return $sectors[min(4, (int)floor((abs($az) + 22.5) / 45.0))];
+    }
+
+    /**
+     * Azimut-Umrechner (Forum 20.11. und 28.11.2026: 180° aus einem Programm mit anderer Zählweise übernommen).
+     * Rechnet einen Wert aus einer anderen Zählweise in die dieses Moduls um (0° = Süd, Ost negativ, West positiv,
+     * ±180° = Nord). Quelle 0: schon diese Zählweise; 1: Kompass (Nord = 0°, Ost = 90°, Süd = 180°, West = 270°, z. B.
+     * Home Assistant „Open-Meteo Solar Forecast“); 2: Solcast (Nord = 0°, gegen den Uhrzeigersinn, West = +90°,
+     * Ost = −90°, Süd = ±180°, laut Solcast-Wissensdatenbank). Nur eine Rechenhilfe: Das Ergebnis wird nicht selbst
+     * in die Generatorliste geschrieben, der Nutzer trägt es ein. Aufruf aus dem Formular: PVF_ConvertAzimuth($id, …).
+     */
+    public function ConvertAzimuth(int $source, float $value): string
+    {
+        if (!is_finite($value) || abs($value) > 720.0) {
+            return $this->t('⚠️ Please enter an angle between −360° and 360°.');
+        }
+        switch ($source) {
+            case 1:  $ours = $value - 180.0; break;
+            case 2:  $ours = 180.0 - $value; break;
+            default: $ours = $value;
+        }
+        // in den Bereich (−180°, 180°] bringen
+        $ours = fmod(fmod($ours + 180.0, 360.0) + 360.0, 360.0) - 180.0;
+        if ($ours <= -180.0) { $ours = 180.0; }
+        $ours = round($ours, 1);
+        $shown = (abs($ours - round($ours)) < 0.05) ? (string)(int)round($ours) : (string)$ours;
+        $line = $this->t('In this module the value is %s° (%s). Enter this value in the “Azimuth” column of the generator list.', $shown, $this->azimuthDirection($ours));
+        if (abs($ours) > 135.0 && $this->ReadPropertyFloat('PVF_Latitude') >= 0.0) {
+            $line .= ' ' . $this->t('⚠️ That is north. Check whether the system really faces north.');
+        }
+        return $line;
+    }
+
+    /**
+     * Anlagen-Vergleich mit PVGIS (EU-Kommission, JRC), nur auf Knopfdruck. Sendet Standort, Leistung, Neigung und Azimut
+     * der gespeicherten Generatoren an re.jrc.ec.europa.eu (kein Hintergrundabruf, keine Dauerverbindung) und vergleicht
+     * den dortigen Jahresertrag eines typischen Jahres mit dem Optimum am Standort. Gemessene Leistungen werden, wenn
+     * archiviert, mit dem Wert der letzten 365 Tage verglichen. Reine Auskunft: ändert weder Eigenschaften noch Prognose.
+     * Aufruf aus dem Formular: echo PVF_CheckPlant($id);
+     */
+    public function CheckPlant(): string
+    {
+        $gens = array_values(array_filter($this->pvGenerators(), function ($g) { return $g['kwp'] > 0.0; }));
+        if (count($gens) === 0) {
+            return $this->t('ℹ️ No generator with kWp is entered (or not saved yet). Enter the generators, press “Apply” and try again.');
+        }
+        $lat = $this->ReadPropertyFloat('PVF_Latitude');
+        $lon = $this->ReadPropertyFloat('PVF_Longitude');
+        $lines = [];
+        $totalKwh = 0.0; $totalKwp = 0.0; $db = '';
+        $maxGens = 6;
+        foreach (array_slice($gens, 0, $maxGens) as $g) {
+            $tilt = max(0.0, min(90.0, (float)$g['tilt']));
+            $az = (float)$g['az'];
+            $own = $this->pvgisYear($lat, $lon, (float)$g['kwp'], 'angle=' . rawurlencode((string)$tilt) . '&aspect=' . rawurlencode((string)$az));
+            if ($own === null) {
+                return $this->t('⚠️ PVGIS did not answer (no connection or the service is busy). Try again later.');
+            }
+            $opt = $this->pvgisYear($lat, $lon, (float)$g['kwp'], 'optimalangles=1');
+            $db = ($db !== '') ? $db : $own['db'];
+            $name = ($g['name'] !== '') ? $g['name'] : $this->t('Generator');
+            $perKwp = $own['kwh'] / (float)$g['kwp'];
+            $line = $this->t('• %s (%s kWp, %d°/%d°): about %d kWh per year (%d kWh per kWp).', $name, $this->shortNumber((float)$g['kwp']), (int)round($tilt), (int)round($az), (int)round($own['kwh']), (int)round($perKwp));
+            if ($opt !== null && $opt['kwh'] > 0.0) {
+                $share = (int)round(100.0 * $own['kwh'] / $opt['kwh']);
+                $line .= ' ' . $this->t('Best orientation here: %d°/%d° with %d kWh per kWp – yours reaches %d %% of it.', (int)round($opt['tilt']), (int)round($opt['az']), (int)round($opt['kwh'] / (float)$g['kwp']), $share);
+                if ($share < 80) {
+                    $line .= ' ' . $this->t('⚠️ Clearly below the best orientation. Check tilt and azimuth (0° = south, −90° = east, +90° = west); a value copied from another program often counts differently.');
+                }
+            }
+            $lines[] = $line;
+            $totalKwh += $own['kwh'];
+            $totalKwp += (float)$g['kwp'];
+        }
+        $head = $this->t('PVGIS comparison (typical year from satellite data %s, the weather of a single year differs):', $db !== '' ? $db : 'PVGIS');
+        array_unshift($lines, $head);
+        if (count($gens) > $maxGens) {
+            $lines[] = $this->t('ℹ️ Only the first %d generators were compared.', $maxGens);
+        }
+        if (count($gens) > 1 || $totalKwp > 0.0) {
+            $lines[] = $this->t('Total: about %d kWh per year (%d kWh per kWp).', (int)round($totalKwh), (int)round($totalKwh / max(0.001, $totalKwp)));
+        }
+        $measured = $this->measuredLastYear();
+        if ($measured !== null && $totalKwh > 0.0) {
+            $lines[] = $this->t('Measured in the last 365 days: %d kWh (%d days with values), that is %d %% of the PVGIS value. One year can deviate by about 10 %% because of the weather; clearly less can point to shading, soiling, curtailment or wrong entries.', (int)round($measured['kwh']), $measured['days'], (int)round(100.0 * $measured['kwh'] / $totalKwh));
+        }
+        $lines[] = $this->t('Source: PVGIS, European Commission (JRC). Location, power, tilt and azimuth of the generators were sent for this comparison.');
+        return implode("\n", $lines);
+    }
+
+    /** Zahl ohne überflüssige Nullen (z. B. 9.18, 3.5, 10). */
+    private function shortNumber(float $v): string
+    {
+        return rtrim(rtrim(number_format($v, 2, '.', ''), '0'), '.');
+    }
+
+    /**
+     * Ein PVGIS-Aufruf (PVcalc, fester Aufbau, Standardverluste 14 %, mit PVGIS-Horizont). $orientation: „angle=…&aspect=…“
+     * oder „optimalangles=1“. Rückgabe: ['kwh' => Jahresertrag, 'db' => Strahlungsdatenbank, 'tilt' => …, 'az' => …] oder null.
+     * protected über httpGetJson (Testnaht des Prüfstands).
+     */
+    private function pvgisYear(float $lat, float $lon, float $kwp, string $orientation): ?array
+    {
+        $url = sprintf(
+            'https://re.jrc.ec.europa.eu/api/v5_3/PVcalc?lat=%s&lon=%s&peakpower=%s&loss=14&usehorizon=1&outputformat=json&%s',
+            rawurlencode((string)round($lat, 6)), rawurlencode((string)round($lon, 6)), rawurlencode((string)round($kwp, 3)), $orientation
+        );
+        $code = 0;
+        $j = $this->httpGetJson($url, [], $code);
+        if (!is_array($j)) { return null; }
+        $e = $j['outputs']['totals']['fixed']['E_y'] ?? null;
+        if (!is_numeric($e)) { return null; }
+        $fixed = $j['inputs']['mounting_system']['fixed'] ?? [];
+        return [
+            'kwh'  => (float)$e,
+            'db'   => (string)($j['inputs']['meteo_data']['radiation_db'] ?? ''),
+            'tilt' => (float)($fixed['slope']['value'] ?? 0),
+            'az'   => (float)($fixed['azimuth']['value'] ?? 0),
+        ];
+    }
+
+    /**
+     * Gemessener Ertrag der letzten 365 Tage aus dem Archiv (Tagesmittel der Leistung × 24 h), je Leistungsvariable
+     * einmal. Null, wenn nicht für alle Generatoren eine archivierte Leistungsvariable vorliegt oder weniger als 300 Tage
+     * mit Werten da sind (ein zu kurzer Zeitraum würde den Vergleich verzerren).
+     */
+    private function measuredLastYear(): ?array
+    {
+        $gens = array_values(array_filter($this->pvGenerators(), function ($g) { return $g['kwp'] > 0.0; }));
+        if (count($gens) === 0) { return null; }
+        $aid = $this->archiveID();
+        if ($aid <= 0) { return null; }
+        $vars = [];
+        foreach ($gens as $g) {
+            $vid = (int)$g['powervar'];
+            if ($vid <= 0 || !IPS_VariableExists($vid) || !$this->isLogged($aid, $vid)) { return null; }
+            $vars[$vid] = true;
+        }
+        $kwh = 0.0; $days = 0;
+        foreach (array_keys($vars) as $vid) {
+            $rows = $this->aggregatedValuesQuiet($aid, $vid, 1, strtotime('-365 days'), $this->clampEnd(time()));
+            if (!is_array($rows)) { return null; }
+            $f = $this->varPowerFactor($vid);
+            $inv = $this->powerVarInverted($vid);
+            $n = 0;
+            foreach ($rows as $r) {
+                $w = $this->signedWatts((float)$r['Avg'] * $f, $inv);
+                $kwh += max(0.0, $w) * 24.0 / 1000.0;
+                $n++;
+            }
+            $days = max($days, $n);
+        }
+        return ($days >= 300) ? ['kwh' => $kwh, 'days' => $days] : null;
     }
 
     private function signStatusLine(): string
@@ -1837,6 +2049,7 @@ class PVPrognose extends IPSModule
         foreach ($this->pvGenerators() as $g) {
             if ($g['powervar'] > 0 && IPS_VariableExists($g['powervar'])) { $gens[] = $g['powervar']; }
         }
+        $gens = array_values(array_unique($gens));   // dieselbe Variable in mehreren Zeilen zählt einmal
         if (count($gens) === 0) {
             $this->SetValue('PVF_Accuracy', $this->t('No measured power (PowerVar per generator) configured'));
             return;
@@ -2182,6 +2395,8 @@ class PVPrognose extends IPSModule
         foreach ($this->pvGenerators() as $g) { $kwp += max(0.0, (float)$g['kwp']); }
         if ($kwp <= 0.0) { return [$p10, $p50, $p90]; }
         $cap = $kwp * 1000.0 * self::PVF_PEAK_CAP_FACTOR;
+        $lim = $this->acLimitW();
+        if ($lim > 0.0) { $cap = min($cap, $lim); }   // nach der Pegel-/Bandkorrektur nicht über die AC-Grenze
         $c = function (array $a) use ($cap) { foreach ($a as $i => $v) { if ($v > $cap) { $a[$i] = $cap; } } return $a; };
         return [$c($p10), $c($p50), $c($p90)];
     }
@@ -2405,7 +2620,37 @@ class PVPrognose extends IPSModule
             return null;
         }
 
+        // AC-Begrenzung: die Summe aller Generatoren kann nicht mehr leisten als Wechselrichter bzw. Netzanschluss (je
+        // Stunde als Mittelwert; echtes Klippen innerhalb der Stunde bleibt unberücksichtigt, die Abweichung ist klein).
+        $lim = $this->acLimitW();
+        if ($gotAny && $lim > 0.0) {
+            for ($o = 0; $o <= PVF_MAX_OFFSET; $o++) {
+                for ($h = 0; $h < 24; $h++) {
+                    foreach (['p10', 'p50', 'p90'] as $k) {
+                        if ($model[$o][$h][$k] > $lim) { $model[$o][$h][$k] = $lim; }
+                    }
+                }
+            }
+        }
+
         return $gotAny ? $model : null;
+    }
+
+    /** Anteil eines Generators an der AC-Grenze (nach kWp), W; 0 ohne Grenze oder ohne kWp. */
+    private function generatorAcShareW(array $g): float
+    {
+        $lim = $this->acLimitW();
+        if ($lim <= 0.0) { return 0.0; }
+        $sum = 0.0;
+        foreach ($this->pvGenerators() as $x) { $sum += max(0.0, (float)$x['kwp']); }
+        return ($sum > 0.0 && $g['kwp'] > 0.0) ? $lim * (float)$g['kwp'] / $sum : 0.0;
+    }
+
+    /** AC-Begrenzung der Anlage in W (0 = keine Begrenzung). */
+    private function acLimitW(): float
+    {
+        $kw = $this->ReadPropertyFloat('PVF_ACLimit');
+        return (is_finite($kw) && $kw > 0.0) ? $kw * 1000.0 : 0.0;
     }
 
     private function pvGenerators(): array
@@ -2657,6 +2902,13 @@ class PVPrognose extends IPSModule
     // protected = Testnaht des Prüfstands (Kalibrier-Ausfall simulieren), sonst unverändert
     protected function calibrate(array $g)
     {
+        // Eine Messung, die in mehreren Zeilen steht, gehört keiner einzelnen: Der Vergleich mit der Modellleistung nur
+        // dieser Zeile ergäbe einen viel zu hohen Faktor (Forum Slummi, 29.11.2026).
+        if ($g['powervar'] > 0 && isset($this->sharedPowerVars()[$g['powervar']])) {
+            $this->log(PVF_LOG_VERBOSE, $this->t('Calibration %s skipped: its power variable #%d is entered for several generators',
+                $g['name'] !== '' ? $g['name'] : ('#' . $g['powervar']), $g['powervar']));
+            return null;
+        }
         $days = max(7, $this->ReadPropertyInteger('PVF_CalibDays'));
         // Open-Meteo mit past_days liefert auch vergangene Einstrahlung.
         $perDayPast = $this->fetchOpenMeteoPast($g, $days);
@@ -2668,12 +2920,17 @@ class PVPrognose extends IPSModule
         // Ereignisse, die nur die Last betreffen (Grid Rewards, Boost), berühren die Erzeugung nicht.
         $events = $this->calibrationEvents($days);
         $skipped = 0;
+        $clipped = 0;
+        $share = $this->generatorAcShareW($g);          // AC-Anteil dieses Generators (0 = keine Begrenzung)
         $ratios = [];
         foreach ($perDayPast as $date => $hours) {
             $pred = array_sum($hours) / 1000.0;          // modellierte kWh
             if ($pred < 0.2) { continue; }               // Nachts/triviale Tage überspringen
             $dayStart = strtotime($date);
             if ($this->dayHasSpecialEvent($events, $dayStart, $this->dayEndExclusive($dayStart) - 1, 'pv')) { $skipped++; continue; }
+            // Tage, an denen die Anlage an die AC-Grenze stößt, zählen nicht: Die Messung ist dann vom Wechselrichter
+            // begrenzt und würde als „Modell zu hoch“ gelernt (das Modell begrenzt nur die Summe, nicht diesen Generator).
+            if ($share > 0.0 && max($hours) >= 0.97 * $share) { $clipped++; continue; }
             $meas = $this->measuredKwh($g['powervar'], $dayStart);
             if ($meas === null) { continue; }
             $ratios[] = $meas / $pred;
@@ -2681,6 +2938,10 @@ class PVPrognose extends IPSModule
         if ($skipped > 0) {
             $this->log(PVF_LOG_VERBOSE, $this->t('Calibration %s: %d day(s) with curtailed generation (special effect) skipped, %d days used',
                 $g['name'] !== '' ? $g['name'] : ('#' . $g['powervar']), $skipped, count($ratios)));
+        }
+        if ($clipped > 0) {
+            $this->log(PVF_LOG_VERBOSE, $this->t('Calibration %s: %d day(s) at the AC limit skipped, %d days used',
+                $g['name'] !== '' ? $g['name'] : ('#' . $g['powervar']), $clipped, count($ratios)));
         }
         if (count($ratios) < 5) { return null; }
 
@@ -3276,8 +3537,11 @@ class PVPrognose extends IPSModule
         $hourly = array_fill(0, 24, 0.0);
         $any    = false;
 
+        $seen = [];
         foreach ($this->pvGenerators() as $g) {
             $vid = $g['powervar'];
+            if (isset($seen[$vid])) { continue; }   // dieselbe Variable in mehreren Zeilen: nur einmal zählen
+            $seen[$vid] = true;
             if (!$this->isLogged($aid, $vid)) { continue; }
             $rows = $this->aggregatedValuesQuiet($aid, $vid, 0 /* stündlich */, $start, $end);
             if (!is_array($rows) || count($rows) === 0) { continue; }

@@ -3,7 +3,7 @@
 # PV forecast (PVPrognose)
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Module Version](https://img.shields.io/badge/Module_Version-0.27-blue)
+![Module Version](https://img.shields.io/badge/Module_Version-0.28-blue)
 ![Symcon Version](https://img.shields.io/badge/Symcon_Version-9.0%2B-blue)
 ![License](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-lightgrey)
 [![Check Style](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml)
@@ -17,7 +17,7 @@ weather/solar API. Delivers JSON profiles for direct use by an EMS. Prefix: `PVF
 For each generator, the expected power is calculated from **tilt**, **azimuth** and **kWp** using the
 irradiance data of an API; all generators are summed to the total PV output.
 
-**Azimuth convention:** 0° = south, −90° = east, +90° = west, ±180° = north.
+**Azimuth convention:** 0° = south, −90° = east, +90° = west, ±180° = north. Other programs count differently (Home Assistant “Open-Meteo Solar Forecast” like the compass with 180° = south, Solcast counter-clockwise from north with west = +90°). Under the generator list, the button “Azimuth from another program: convert” converts such values; a status line shows the orientation and warns if the generators point north. The button “Check plant with PVGIS” compares the saved generators with PVGIS (European Commission): expected yearly yield, best orientation at the location and, if the power is archived, the measured yield of the last 365 days. **Privacy:** location, power, tilt and azimuth are only sent to `re.jrc.ec.europa.eu` when you press the button; there is no background call, and nothing is changed. If the DC power of the generators is clearly higher than the inverters’ AC power (for example 2.1 MWp on 1.8 MW), enter the **AC power of the plant** under the generator list: the forecast then stays at or below it, and days at the limit are left out of the self-calibration. Default 0 = no limit.
 **Tilt:** 0° = flat, 90° = vertical (a typical pitched roof is 30–45°).
 
 ## Data sources

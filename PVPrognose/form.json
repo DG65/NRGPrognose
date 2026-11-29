@@ -448,9 +448,103 @@
                     ]
                 },
                 {
+                    "type": "NumberSpinner",
+                    "name": "PVF_ACLimit",
+                    "caption": "AC power of the plant",
+                    "digits": 1,
+                    "minimum": 0,
+                    "maximum": 1000000,
+                    "suffix": " kW"
+                },
+                {
+                    "type": "Label",
+                    "name": "PVF_ACLimitHint",
+                    "caption": "Sum of the inverters’ AC rating or the grid connection power, whichever is smaller (not the DC power in kWp). The forecast does not exceed this value. 0 = no limit. Useful if the DC power is clearly higher than the AC power, for example 2.1 MWp on 1.8 MW. Days on which the model reaches the limit are left out of the self-calibration."
+                },
+                {
+                    "type": "Label",
+                    "name": "ConnStatusACLimit",
+                    "caption": "AC power: checked when the form is opened …"
+                },
+                {
                     "type": "Label",
                     "name": "ConnStatusAzimuth",
                     "caption": "Azimuth: checked when the form is opened …"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "PopupButton",
+                            "caption": "Azimuth from another program: convert",
+                            "width": "460px",
+                            "popup": {
+                                "caption": "Convert azimuth",
+                                "items": [
+                                    {
+                                        "type": "Label",
+                                        "caption": "Programs count the direction of a roof differently. In this module 0° = south, −90° = east, +90° = west, ±180° = north. Pick how the other program counts, enter its value and press “Convert”. Then enter the result in the “Azimuth” column."
+                                    },
+                                    {
+                                        "type": "Select",
+                                        "name": "ConvSource",
+                                        "caption": "How the other program counts",
+                                        "width": "460px",
+                                        "value": 1,
+                                        "options": [
+                                            {
+                                                "caption": "Compass: north 0°, east 90°, south 180°",
+                                                "value": 1
+                                            },
+                                            {
+                                                "caption": "Solcast: north 0°, west 90°, south 180°",
+                                                "value": 2
+                                            },
+                                            {
+                                                "caption": "South 0° (like this module)",
+                                                "value": 0
+                                            }
+                                        ]
+                                    },
+                                    {
+                                        "type": "NumberSpinner",
+                                        "name": "ConvValue",
+                                        "caption": "Value there",
+                                        "digits": 1,
+                                        "minimum": -360,
+                                        "maximum": 360,
+                                        "value": 180,
+                                        "suffix": " °"
+                                    },
+                                    {
+                                        "type": "Label",
+                                        "caption": "Examples: Home Assistant “Open-Meteo Solar Forecast” counts like the compass (180° = south). Solcast counts counter-clockwise from north (west = +90°, east = −90°, south = 180°)."
+                                    },
+                                    {
+                                        "type": "Button",
+                                        "caption": "Convert",
+                                        "onClick": "echo PVF_ConvertAzimuth($id, $ConvSource, $ConvValue);"
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "name": "PlantCheckInfo",
+                    "caption": "Plant check: compares your saved generators with PVGIS (European Commission): expected yield of a typical year and how close your tilt and azimuth are to the best orientation at your location. Only when you press the button: location, power, tilt and azimuth are sent to PVGIS (re.jrc.ec.europa.eu). Nothing is changed. Save the generators with “Apply” first."
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "Button",
+                            "caption": "Check plant with PVGIS",
+                            "width": "460px",
+                            "onClick": "echo PVF_CheckPlant($id);"
+                        }
+                    ]
                 },
                 {
                     "type": "RowLayout",
