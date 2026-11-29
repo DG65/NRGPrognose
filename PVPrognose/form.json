@@ -450,7 +450,7 @@
                 {
                     "type": "NumberSpinner",
                     "name": "PVF_ACLimit",
-                    "caption": "AC (inverter) power of the plant",
+                    "caption": "Inverter power (AC) of the plant",
                     "digits": 1,
                     "minimum": 0,
                     "maximum": 1000000,
@@ -459,12 +459,12 @@
                 {
                     "type": "Label",
                     "name": "PVF_ACLimitHint",
-                    "caption": "Inverter power: sum of the inverters’ AC rating or the grid connection power, whichever is smaller (not the DC power in kWp). The forecast does not exceed this value. 0 = no limit. Useful if the DC power is clearly higher than the AC power, for example 2.1 MWp on 1.8 MW. Days on which the model reaches the limit are left out of the self-calibration."
+                    "caption": "Inverter power: sum of the AC rating of the inverters or the grid connection power, whichever is smaller (not the DC power in kWp). The forecast does not exceed this value. 0 = no limit. Useful if the DC power is higher than the inverter power, for example 11.8 kWp on a 10 kW inverter. Days on which the model reaches the limit are left out of the self-calibration."
                 },
                 {
                     "type": "Label",
                     "name": "ConnStatusACLimit",
-                    "caption": "AC (inverter) power: checked when the form is opened …"
+                    "caption": "Inverter power (AC): checked when the form is opened …"
                 },
                 {
                     "type": "Label",

@@ -143,9 +143,9 @@ class PVPrognose extends IPSModule
         '🧙 New: setup assistant (Symcon 9.1 or newer). Under “PV generators” a new button leads step by step through the location, the generators (name, number and power of the modules, tilt and direction, also from a program that counts differently, with an optional measured power and module size), further generators and the inverter power. With “OK” the entries are only written into the form; nothing is saved until you press “Apply changes”. The generators are entered into the list only if it is still empty; if it already has entries, the assistant leaves it untouched and shows the new generators as text to add yourself. With an older Symcon version the form stays as it is.',
         '📊 Fixed: a plant where only some generators have a measured power. The forecast accuracy compared the forecast of the WHOLE plant with the power of only the measured generators, so the forecast looked too high (bias) and the level correction (residuals) could turn the whole forecast down. Now the forecast is compared proportionally (by the kWp of the measured generators) and the line “Accuracy” says so. It is an approximation: it assumes the same yield per kWp for all generators.',
         '🧭 The warning in the azimuth converter is more precise: “That is north” stays for real north, an orientation in between (for example north-west, 138°) now says “close to north”.',
-        '🔑 New: license for commercial use. A plant above 30 kWp PV power or 30 kW inverter power (field “AC (inverter) power of the plant”) counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.',
+        '🔑 New: license for commercial use. A plant above 30 kWp PV power or 30 kW inverter power (field “Inverter power (AC) of the plant”) counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.',
         '🧩 Fixed: several orientations on one inverter (question from the forum, thanks!). If one power variable was entered in several generator rows, it was counted several times in the forecast accuracy and the self-calibration compared it with only one row. Now it counts once, the self-calibration skips such rows, and the line “Archive” warns. For an inverter with several orientations, enter its power in only one row and switch “Calibrate” off there.',
-        '⚡ New: AC (inverter) power of the plant (suggestion from the forum, thanks!). If the DC power of the generators is clearly higher than the inverters’ AC power (for example 2.1 MWp on 1.8 MW), enter the AC power under the generator list: the forecast then stays at or below it, which lowers the midday peaks on sunny days. Days on which the plant reaches the limit are left out of the self-calibration. Default 0 = no limit, nothing changes for existing installations.',
+        '⚡ New: Inverter power (AC) of the plant (suggestion from the forum, thanks!). If the DC power of the generators is higher than the inverter power (for example 11.8 kWp on a 10 kW inverter), enter the inverter power under the generator list: the forecast then stays at or below it, which lowers the midday peaks on sunny days. Days on which the plant reaches the limit are left out of the self-calibration. Default 0 = no limit, nothing changes for existing installations.',
         '🔍 New: plant check with PVGIS (suggestion from the forum, thanks!). The button “Check plant with PVGIS” under the generator list compares your saved generators with PVGIS of the European Commission: the expected yield of a typical year, the best orientation at your location and how close yours is to it. With a wrong azimuth (for example 180° copied from another program) it warns. If the measured power is archived, the measured yield of the last 365 days is compared as well. Only on a button press, location, power, tilt and azimuth are sent to PVGIS; nothing is changed and the forecast stays untouched.',
         '🔄 New: azimuth converter under the generator list (note from the forum, thanks!). Other programs count the direction of a roof differently, for example Home Assistant “Open-Meteo Solar Forecast” (compass, 180° = south) or Solcast (counter-clockwise from north, west = +90°). Pick how the other program counts, enter its value and press “Convert”; you get the value for this module (0° = south) and the compass direction. The result is not written for you, you enter it in the “Azimuth” column.',
         '🧭 New in the form: a line under the generator list shows which direction your generators face and warns if they point north (question from the forum, thanks!). In this module 0° = south, −90° = east, +90° = west, ±180° = north; some programs count 180° = south. Taken over unchanged, the system would face north for the module and the forecast would come out at a fraction of the real value.',
@@ -786,15 +786,15 @@ class PVPrognose extends IPSModule
         $kwp = 0.0;
         foreach ($this->pvGenerators() as $g) { $kwp += max(0.0, (float)$g['kwp']); }
         if ($kwp <= 0.0) {
-            return $this->t('ℹ️ AC (inverter) power: %s kW is set, but no generator with kWp is entered yet.', $this->shortNumber($lim));
+            return $this->t('ℹ️ Inverter power (AC): %s kW is set, but no generator with kWp is entered yet.', $this->shortNumber($lim));
         }
         if ($lim < 0.2 * $kwp) {
-            return $this->t('⚠️ AC (inverter) power: %s kW is far below the DC power of %s kWp (a fifth or less). Is the value entered in kW?', $this->shortNumber($lim), $this->shortNumber($kwp));
+            return $this->t('⚠️ Inverter power (AC): %s kW is far below the DC power of %s kWp (a fifth or less). Is the value entered in kW?', $this->shortNumber($lim), $this->shortNumber($kwp));
         }
         if ($lim >= $kwp) {
-            return $this->t('ℹ️ AC (inverter) power: %s kW is not below the DC power of %s kWp, so it never limits the forecast.', $this->shortNumber($lim), $this->shortNumber($kwp));
+            return $this->t('ℹ️ Inverter power (AC): %s kW is not below the DC power of %s kWp, so it never limits the forecast.', $this->shortNumber($lim), $this->shortNumber($kwp));
         }
-        return $this->t('✅ AC (inverter) power: the forecast stays at or below %s kW (DC power %s kWp, ratio %s). Days at the limit are left out of the self-calibration.', $this->shortNumber($lim), $this->shortNumber($kwp), $this->shortNumber($kwp / $lim));
+        return $this->t('✅ Inverter power (AC): the forecast stays at or below %s kW (DC power %s kWp, ratio %s). Days at the limit are left out of the self-calibration.', $this->shortNumber($lim), $this->shortNumber($kwp), $this->shortNumber($kwp / $lim));
     }
 
     /** Himmelsrichtung zu einem Azimut dieses Moduls (0° = Süd, Ost negativ, West positiv, ±180° = Nord). */
@@ -1020,9 +1020,9 @@ class PVPrognose extends IPSModule
         }
         foreach ($b['rows'] as $r) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->wizardRowText($r)]; }
         if (count($b['rows']) === 0) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('No generator entered.')]; }
-        if ($ac > 0.0) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('AC (inverter) power of the plant: %s kW', $this->licenseNumber($ac))]; }
+        if ($ac > 0.0) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('Inverter power (AC) of the plant: %s kW', $this->licenseNumber($ac))]; }
         $items[] = ['type' => 'Label', 'caption' => (count($b['rows']) > 0 && count($this->savedGeneratorRows()) > 0)
-            ? $this->t('The generator list already has entries, so with “OK” only location and AC (inverter) power are entered into the form. The generators above are shown again afterwards, add them yourself with “+” under the list.')
+            ? $this->t('The generator list already has entries, so with “OK” only location and inverter power are entered into the form. The generators above are shown again afterwards, add them yourself with “+” under the list.')
             : $this->t('With “OK” the entries are written into the form; nothing is saved yet. Then press “Apply changes” and finally “Check plant with PVGIS”.')];
         return $items;
     }
@@ -1066,7 +1066,7 @@ class PVPrognose extends IPSModule
         }
         if ($ac > 0.0) {
             $this->UpdateFormField('PVF_ACLimit', 'value', $ac);
-            $lines[] = $this->t('AC (inverter) power entered.');
+            $lines[] = $this->t('Inverter power (AC) entered.');
         }
         if (count($b['rows']) > 0) {
             if ($listEmpty) {
@@ -1158,8 +1158,8 @@ class PVPrognose extends IPSModule
                 'name' => 'ac',
                 'caption' => 'Inverter power',
                 'items' => [
-                    ['type' => 'Label', 'caption' => 'Optional: if the DC power of the generators is clearly higher than the AC power of the inverters (for example 2.1 MWp on 1.8 MW), enter the AC power. The forecast then stays at or below it. 0 = no limit.'],
-                    ['type' => 'NumberSpinner', 'name' => 'WizardAC', 'caption' => 'AC (inverter) power of the plant', 'digits' => 1, 'minimum' => 0, 'maximum' => 1000000, 'suffix' => ' kW', 'value' => (float)$this->ReadPropertyFloat('PVF_ACLimit')],
+                    ['type' => 'Label', 'caption' => 'Optional: if the DC power of the generators (kWp) is higher than the inverter power (for example 11.8 kWp on a 10 kW inverter), enter the inverter power. The forecast then stays at or below it. 0 = no limit.'],
+                    ['type' => 'NumberSpinner', 'name' => 'WizardAC', 'caption' => 'Inverter power (AC) of the plant', 'digits' => 1, 'minimum' => 0, 'maximum' => 1000000, 'suffix' => ' kW', 'value' => (float)$this->ReadPropertyFloat('PVF_ACLimit')],
                 ],
                 'nextPage' => 'summary',
             ],

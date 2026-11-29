@@ -142,7 +142,7 @@ to be taken over by the **InverterHub** module.
 
 ## License and commercial limit
 
-The module is free for private and non-commercial use (PolyForm Noncommercial 1.0.0). A plant counts as **commercial** with **more than 30 kWp PV power** (sum of the generator rows) **or more than 30 kW inverter power** (field “AC (inverter) power of the plant”). Exactly 30 counts as private; battery, wallboxes and consumption do not count.
+The module is free for private and non-commercial use (PolyForm Noncommercial 1.0.0). A plant counts as **commercial** with **more than 30 kWp PV power** (sum of the generator rows) **or more than 30 kW inverter power** (field “inverter power (AC) of the plant”). Exactly 30 counts as private; battery, wallboxes and consumption do not count.
 
 - **As soon as the limit is exceeded** a license notice appears at the top of the form; everything keeps running.
 - **After a 30-day trial** the forecast pauses: all calls (`PVF_GetForecast`, `PVF_GetSnapshot`, `PVF_GetIntradaySnapshot`, `PVF_GetEnergyWindow`) return empty data with `licensed = false`, and the variables show 0. The instance stays usable and can be reconfigured at any time; a valid key lifts the pause immediately.
@@ -157,10 +157,10 @@ Under “PV generators” in the form, the button “Setup assistant: add genera
 1. **Location:** latitude and longitude. If the form still shows the placeholder 49.0 / 9.0, the assistant suggests the location of your Symcon installation (read only).
 2. **Generator:** name, **number of modules and power of one module in Wp** (from the data sheet or label; the assistant calculates the kWp of the generator itself, there is no module database), tilt and direction. Module length and width are optional (data sheet, only for the module area). Enter the direction the way your program counts it (like this module, compass as in Home Assistant, or Solcast); the assistant converts it. Optionally select the archived power variable of the inverter. A variable that is already entered for another generator or is not archived is rejected.
 3. **Another generator?** Then page 2 starts again. “Back” removes the generator entered last.
-4. **AC (inverter) power** (optional).
+4. **inverter power (AC)** (optional).
 5. **Summary** with the converted direction and a warning for a north orientation.
 
-With “OK” the entries are **only written into the fields of the form** (nothing is stored in the properties): location and AC (inverter) power go into their fields. The generators go into the list **if it is still empty** (first setup). If the list already has entries, the assistant leaves it untouched and shows the new generators as text that you add yourself with “+”. Nothing is saved until you press “Apply changes”; then “Check plant with PVGIS” checks the result. If you cancel, everything stays unchanged.
+With “OK” the entries are **only written into the fields of the form** (nothing is stored in the properties): location and inverter power (AC) go into their fields. The generators go into the list **if it is still empty** (first setup). If the list already has entries, the assistant leaves it untouched and shows the new generators as text that you add yourself with “+”. Nothing is saved until you press “Apply changes”; then “Check plant with PVGIS” checks the result. If you cancel, everything stays unchanged.
 
 ## Languages
 
