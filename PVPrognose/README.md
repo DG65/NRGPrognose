@@ -161,7 +161,7 @@ Unter „PV-Generatoren“ im Formular öffnet der Knopf „Einrichtungsassisten
 4. **Wechselrichterleistung (AC)** (optional).
 5. **Zusammenfassung** mit der umgerechneten Richtung und einer Warnung bei Nordausrichtung.
 
-Mit „OK“ werden **Standort und Wechselrichterleistung in ihre Felder des Formulars geschrieben** (nichts wird in den Eigenschaften gespeichert). Die **Generatoren** versucht der Assistent in die Liste zu schreiben, **aber nur wenn die gespeicherte Liste und die Anzeige leer sind** (eine gefüllte Liste wird nie angefasst). Ob die Console das annimmt, ist noch nicht bestätigt; deshalb zeigt er die Generatoren immer auch mit allen Werten in der Reihenfolge der Listenspalten an, und du trägst sie bei Bedarf mit „+“ unter der Generatorliste ein. Gespeichert wird erst mit „Änderungen übernehmen“, danach prüft „Anlage mit PVGIS prüfen“ das Ergebnis. Bricht man ab, bleibt alles unverändert.
+Mit „OK“ werden die Generatoren **an die gespeicherte Liste angehängt und sofort gespeichert** (nichts wird entfernt), Standort und Wechselrichterleistung werden mitgespeichert. Vorher sichert das Modul die bisherige Liste; der Knopf „Letzte Generatorliste wiederherstellen“ (er erscheint, sobald es eine Sicherung gibt) holt sie zurück. Wird die Liste dadurch nicht länger, ändert der Assistent nichts. Danach das Konfigurationsformular **ohne Speichern schließen und neu öffnen**, sonst zeigt es den alten Stand; dann prüft „Anlage mit PVGIS prüfen“ das Ergebnis. Bricht man ab, bleibt alles unverändert.
 
 ## Sprachen
 

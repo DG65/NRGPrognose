@@ -160,7 +160,7 @@ Under “PV generators” in the form, the button “Setup assistant: add genera
 4. **inverter power (AC)** (optional).
 5. **Summary** with the converted direction and a warning for a north orientation.
 
-With “OK” **location and inverter power are written into their fields of the form** (nothing is stored in the properties). The assistant tries to write the **generators** into the list, **but only if the saved list and the display are empty** (a filled list is never touched). Whether the console accepts it is not confirmed yet, so it always also shows the generators with all values in the order of the list columns, and you add them with “+” under the generator list if needed. Nothing is saved until you press “Apply changes”; then “Check plant with PVGIS” checks the result. If you cancel, everything stays unchanged.
+With “OK” the generators are **appended to the saved list and saved at once** (nothing is removed); location and inverter power are saved as well. The module first backs up the previous list; the button “Restore last generator list” (shown as soon as a backup exists) brings it back. If the list would not grow, the assistant changes nothing. Afterwards **close the configuration form without saving and open it again**, otherwise it shows the old state; then “Check plant with PVGIS” checks the result. If you cancel, everything stays unchanged.
 
 ## Languages
 

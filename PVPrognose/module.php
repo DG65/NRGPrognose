@@ -138,9 +138,9 @@ class PVPrognose extends IPSModule
     // „Was ist neu"-Banner — Vergleich läuft gegen den STRING NEWS_VERSION,
     // jede Erhöhung zeigt den Banner erneut, bis bestätigt. Nur bei
     // nutzerrelevanten Änderungsrunden hochziehen, nicht bei jedem Patch.
-    private const NEWS_VERSION = '0.31 (Build 187)';
+    private const NEWS_VERSION = '0.31 (Build 188)';
     private const NEWS_ITEMS = [
-        '🧙 New: setup assistant (Symcon 9.1 or newer). Under “PV generators” a new button leads step by step through the location, the generators (name, number and power of the modules, tilt and direction, also from a program that counts differently, with an optional measured power and module size), further generators and the inverter power. With “OK” location and inverter power are written into the form; nothing is saved until you press “Apply changes”. The generators are put into the generator list if it is still empty (this is a trial: it is not yet confirmed that the console accepts it), and they are always shown with all their values, ready to add with “+” under the list. With an older Symcon version the form stays as it is.',
+        '🧙 New: setup assistant (Symcon 9.1 or newer). Under “PV generators” a new button leads step by step through the location, the generators (name, number and power of the modules, tilt and direction, also from a program that counts differently, with an optional measured power and module size), further generators and the inverter power. With “OK” the generators are appended to the saved generator list and everything is saved at once; nothing is removed. The previous list is kept as a backup, and the button “Restore last generator list” brings it back. Afterwards close the form without saving and open it again. With an older Symcon version the form stays as it is.',
         '📊 Fixed: a plant where only some generators have a measured power. The forecast accuracy compared the forecast of the WHOLE plant with the power of only the measured generators, so the forecast looked too high (bias) and the level correction (residuals) could turn the whole forecast down. Now the forecast is compared proportionally (by the kWp of the measured generators) and the line “Accuracy” says so. It is an approximation: it assumes the same yield per kWp for all generators.',
         '🧭 The warning in the azimuth converter is more precise: “That is north” stays for real north, an orientation in between (for example north-west, 138°) now says “close to north”.',
         '🔑 New: license for commercial use. A plant above 30 kWp PV power or 30 kW inverter power (field “Inverter power (AC) of the plant”) counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.',
@@ -221,6 +221,8 @@ class PVPrognose extends IPSModule
         $this->RegisterAttributeInteger('LicenseSince', 0);
         // Einrichtungsassistent (ab 0.31): Zwischenspeicher der Eingaben, bis „OK“ sie ins Formular schreibt
         $this->RegisterAttributeString('PVF_WizardBuffer', '');
+        // Sicherung der Generatorliste vor jedem Schreiben durch den Assistenten (und vor „Wiederherstellen“): {ts, list}
+        $this->RegisterAttributeString('PVF_GeneratorsBackup', '');
 
         $this->RegisterPropertyBoolean('PVF_Active',        false);
         $this->RegisterPropertyInteger('PVF_IntervalHours', 6);
@@ -362,10 +364,11 @@ class PVPrognose extends IPSModule
         unset($el);
 
         // Einrichtungsassistent (nur ab Symcon 9.1): als erstes Element im Panel „PV-Generatoren“.
-        if ($this->wizardAvailable()) {
+        if ($this->wizardAvailable() || $this->hasGeneratorBackup()) {
             foreach ($form['elements'] as &$pel) {
                 if (($pel['type'] ?? '') === 'ExpansionPanel' && ($pel['name'] ?? '') === 'PanelGeneratoren') {
-                    array_unshift($pel['items'], $this->setupWizard());
+                    if ($this->hasGeneratorBackup()) { array_unshift($pel['items'], $this->restoreButton()); }
+                    if ($this->wizardAvailable()) { array_unshift($pel['items'], $this->setupWizard()); }
                     break;
                 }
             }
@@ -853,12 +856,13 @@ class PVPrognose extends IPSModule
     private const LOCATION_GUID = '{45E97A63-F870-408A-B259-2933F7EABF74}';
 
     /**
-     * Schalter des Assistenten (protected = Testnaht des Prüfstands). Der Assistent schreibt NUR per UpdateFormField in
-     * Formularfelder, nie in Eigenschaften. Standort und Wechselrichterleistung (einfache Felder, Parameter „value“) kamen am Gerät
-     * an. Die Generatorliste füllte UpdateFormField mit dem Parameter „values“ NICHT (Dietmars Test 30.11.2026), und in Build 177
-     * bis 179 war eine gefüllte Liste danach leer gespeichert. Build 187 versucht den Parameter „value“ (Symcon-Doku: Änderung
-     * eines Feldwerts mit gleichnamiger Eigenschaft), aber NUR wenn gespeicherte Liste und Anzeige leer sind. Der Text zum Eintragen
-     * mit „+“ steht immer in der Meldung, als Rückfall.
+     * Schalter des Assistenten (protected = Testnaht des Prüfstands). Geschichte: Build 177 bis 179 schrieben die Generatorliste
+     * per UpdateFormField(values) ins Formular, danach war eine gefüllte Liste leer gespeichert (30.11.2026). Build 181/182
+     * setzten die Eigenschaften direkt (IPS_SetProperty + IPS_ApplyChanges, der Weg aus dem Wizard-Beispiel der Symcon-Doku) und
+     * es funktionierte. Build 183 bis 187 versuchten es nur mit UpdateFormField (Review-Regel „Properties gehören dem Nutzer“):
+     * die Console füllte die Liste dann nicht (values) bzw. blieb unbestätigt (value). Build 188 geht zurück auf den Doku-Weg,
+     * mit Sicherung, Anhängen nur an die GESPEICHERTE Liste und Wiederherstellen. OFFEN: Ob die Store-Review das für eine
+     * Stable zulässt (Frage an Symcon). Bis dahin nur Beta.
      */
     protected function wizardEnabled(): bool
     {
@@ -1022,7 +1026,7 @@ class PVPrognose extends IPSModule
         foreach ($b['rows'] as $r) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->wizardRowText($r)]; }
         if (count($b['rows']) === 0) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('No generator entered.')]; }
         if ($ac > 0.0) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('Inverter power (AC) of the plant: %s kW', $this->licenseNumber($ac))]; }
-        $items[] = ['type' => 'Label', 'caption' => $this->t('With “OK” location and inverter power are written into the form and the generators are put into the generator list if it is still empty. They are also shown afterwards with all values; if the list stays empty, add them yourself with “+”. Nothing is saved until you press “Apply changes”.')];
+        $items[] = ['type' => 'Label', 'caption' => $this->t('With “OK” the generators are appended to the saved list and everything is saved at once; nothing is removed. The previous list is kept as a backup (button “Restore last generator list”). Then close this form without saving, open it again and press “Check plant with PVGIS”.')];
         return $items;
     }
 
@@ -1036,71 +1040,81 @@ class PVPrognose extends IPSModule
         ];
     }
 
-    /** Die gespeicherte Generatorliste (Eigenschaft), nie nur die Anzeige im Formular. */
+    /** Die gespeicherte Generatorliste (Eigenschaft), nie die Anzeige im Formular: nur sie ist die Wahrheit. */
     private function savedGeneratorRows(): array
     {
         $rows = json_decode((string)$this->ReadPropertyString('PVGenerators'), true);
         return is_array($rows) ? array_values($rows) : [];
     }
 
-    /**
-     * „OK“ auf der Zusammenfassung: schreibt NUR per UpdateFormField: Breite, Länge und Wechselrichterleistung in ihre Felder und,
-     * als Versuch, die Generatoren in die Liste (Parameter „value“), aber nur wenn die GESPEICHERTE Liste und die Anzeige im
-     * Formular leer sind: eine gefüllte Liste wird nie überschrieben. Die Generatoren stehen immer auch als Text in der Meldung,
-     * zum Eintragen mit „+“, falls die Liste leer bleibt. Gespeichert wird erst mit „Änderungen übernehmen“.
-     */
-    public function WizardApply(string $currentList, float $ac): string
+    /** Sichert die bisherige Liste, aber nur, wenn sie nicht leer ist: eine gute Sicherung wird nie durch eine leere ersetzt. */
+    private function backupGeneratorRows(array $oldRows): void
     {
-        $b = $this->wizardBuffer();
-        if (count($b['rows']) === 0 && $b['lat'] === null && $ac <= 0.0) { return $this->t('Nothing to enter.'); }
-        $cur = json_decode($currentList, true);
-        if (is_string($cur)) { $cur = json_decode($cur, true); }   // doppelt codiert
-        $listEmpty = count($this->savedGeneratorRows()) === 0 && (!is_array($cur) || count($cur) === 0);
-        $lines = [];
-        if ($b['lat'] !== null) {
-            $this->UpdateFormField('PVF_Latitude', 'value', (float)$b['lat']);
-            $this->UpdateFormField('PVF_Longitude', 'value', (float)$b['lon']);
-            $lines[] = $this->t('Location entered.');
-        }
-        if ($ac > 0.0) {
-            $this->UpdateFormField('PVF_ACLimit', 'value', $ac);
-            $lines[] = $this->t('Inverter power (AC) entered.');
-        }
-        if (count($b['rows']) > 0) {
-            if ($listEmpty) {
-                $rows = [];
-                foreach ($b['rows'] as $r) { $rows[] = $this->wizardRow($r); }
-                $this->UpdateFormField('PVGenerators', 'value', json_encode($rows));
-                $lines[] = $this->t('The generators were put into the list. Please check the list: if it is still empty, add the generators yourself with “+” under the list, with these values:');
-            } else {
-                $lines[] = $this->t('The generator list already has entries, so it was not changed. Please add the generators yourself with “+” under the list, with these values:');
-            }
-            $total = 0.0;
-            foreach ($b['rows'] as $r) { $lines[] = '• ' . $this->wizardEntryText($r); $total += (float)$r['kWp']; }
-            if (count($b['rows']) > 1) { $lines[] = $this->t('Total: %s kWp.', $this->shortNumber($total)); }
-        }
-        $this->wizardSave(['lat' => null, 'lon' => null, 'rows' => []]);
-        $lines[] = $this->t('Nothing is saved yet: please press “Apply changes”, then “Check plant with PVGIS”.');
-        return implode("\n", $lines);
+        if (count($oldRows) === 0) { return; }
+        $this->WriteAttributeString('PVF_GeneratorsBackup', json_encode(['ts' => time(), 'list' => $oldRows], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
     }
 
-    /** Die Werte eines Generators in der Reihenfolge der Spalten der Liste, zum Abtippen (Meldung nach „OK“). */
-    private function wizardEntryText(array $r): string
+    /**
+     * „OK“ auf der Zusammenfassung: trägt die Generatoren AN DIE GESPEICHERTE Liste an (nichts wird entfernt), setzt Standort und
+     * Wechselrichterleistung und speichert sofort (IPS_SetProperty + IPS_ApplyChanges, der Weg aus dem Wizard-Beispiel der
+     * Symcon-Doku), und zwar nur nach ausdrücklichem „OK“. Davor wird die bisherige Liste gesichert (PVF_RestoreGenerators holt sie
+     * zurück). Wird die Liste dadurch nicht länger, passiert nichts. Ein bereits offenes Konfigurationsformular zeigt danach noch
+     * den alten Stand: es muss OHNE Speichern geschlossen und neu geöffnet werden.
+     */
+    public function WizardApply(float $ac): string
     {
-        $parts = [
-            $this->t('Name: %s', $r['Name']),
-            $this->t('Tilt: %s°', $this->licenseNumber((float)$r['Tilt'])),
-            $this->t('Azimuth: %s°', $this->licenseNumber((float)$r['Azimuth'])),
-            $this->t('kWp: %s', $this->shortNumber((float)$r['kWp'])),
-            $this->t('Modules: %d', (int)($r['Modules'] ?? 0)),
-        ];
-        if ((int)($r['ModuleLength'] ?? 0) > 0) {
-            $parts[] = $this->t('Module length: %d mm', (int)$r['ModuleLength']);
-            $parts[] = $this->t('Module width: %d mm', (int)$r['ModuleWidth']);
+        $b = $this->wizardBuffer();
+        $saved = $this->savedGeneratorRows();
+        $rows = $saved;
+        foreach ($b['rows'] as $r) { $rows[] = $this->wizardRow($r); }
+        if (count($b['rows']) === 0 && $b['lat'] === null && $ac <= 0.0) { return $this->t('Nothing to enter.'); }
+        if (count($b['rows']) > 0) {
+            if (count($rows) <= count($saved)) { return $this->t('⚠️ Nothing was changed: the generator list would not have grown.'); }
+            $this->backupGeneratorRows($saved);
+            IPS_SetProperty($this->InstanceID, 'PVGenerators', json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         }
-        if ((int)$r['PowerVar'] > 0) { $parts[] = $this->t('Power (W, archived): variable #%d', (int)$r['PowerVar']); }
-        $parts[] = $this->t('Calibrate: %s', ((int)$r['PowerVar'] > 0) ? $this->t('on') : $this->t('off'));
-        return implode(', ', $parts);
+        if ($b['lat'] !== null) {
+            IPS_SetProperty($this->InstanceID, 'PVF_Latitude', (float)$b['lat']);
+            IPS_SetProperty($this->InstanceID, 'PVF_Longitude', (float)$b['lon']);
+        }
+        if ($ac > 0.0) { IPS_SetProperty($this->InstanceID, 'PVF_ACLimit', $ac); }
+        $this->wizardSave(['lat' => null, 'lon' => null, 'rows' => []]);
+        IPS_ApplyChanges($this->InstanceID);
+        $kwp = 0.0;
+        foreach ($rows as $r) { $kwp += (float)($r['kWp'] ?? 0); }
+        return $this->t('✅ Saved: %d generator(s) added, the list now has %d generator(s) with %s kWp. The previous list is kept as a backup. Please close this form WITHOUT saving and open it again, otherwise it shows the old state.', count($b['rows']), count($rows), $this->shortNumber($kwp));
+    }
+
+    /** Holt die vom Assistenten gesicherte Generatorliste zurück; die jetzige wird dabei selbst zur Sicherung (rückgängig machbar). */
+    public function RestoreGenerators(): string
+    {
+        $bk = json_decode((string)$this->ReadAttributeString('PVF_GeneratorsBackup'), true);
+        if (!is_array($bk) || !isset($bk['list']) || !is_array($bk['list']) || count($bk['list']) === 0) {
+            return $this->t('There is no backup of the generator list.');
+        }
+        $current = $this->savedGeneratorRows();
+        $this->backupGeneratorRows($current);
+        IPS_SetProperty($this->InstanceID, 'PVGenerators', json_encode(array_values($bk['list']), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        IPS_ApplyChanges($this->InstanceID);
+        return $this->t('✅ The generator list from %s was restored (%d generator(s)). Please close this form WITHOUT saving and open it again.', date('d.m.Y H:i', (int)($bk['ts'] ?? 0)), count($bk['list']));
+    }
+
+    private function hasGeneratorBackup(): bool
+    {
+        $bk = json_decode((string)$this->ReadAttributeString('PVF_GeneratorsBackup'), true);
+        return is_array($bk) && isset($bk['list']) && is_array($bk['list']) && count($bk['list']) > 0;
+    }
+
+    /** Knopf „Letzte Generatorliste wiederherstellen“ (nur sichtbar, wenn es eine Sicherung gibt). */
+    private function restoreButton(): array
+    {
+        return [
+            'type' => 'PopupButton', 'name' => 'RestoreGeneratorsButton', 'caption' => 'Restore last generator list', 'width' => '460px',
+            'popup' => ['caption' => 'Restore last generator list', 'items' => [
+                ['type' => 'Label', 'caption' => 'The generator list saved before the last change by the assistant (or before the last restore) is put back. The current list becomes the new backup, so this can be undone.'],
+                ['type' => 'Button', 'caption' => 'Restore', 'onClick' => 'echo PVF_RestoreGenerators($id);'],
+            ]],
+        ];
     }
 
     /** Eine Zeile als Text (Zusammenfassung und Meldung): „Süd: 6.5 kWp, Neigung 30°, Azimut 0° (Süden), Leistungsvariable #502“. */
@@ -1186,7 +1200,7 @@ class PVPrognose extends IPSModule
                 'name' => 'summary',
                 'caption' => 'Summary',
                 'items' => 'return PVF_WizardSummaryItems($id, $WizardAC);',
-                'onConfirm' => 'echo PVF_WizardApply($id, json_encode($PVGenerators), $WizardAC);',
+                'onConfirm' => 'echo PVF_WizardApply($id, $WizardAC);',
                 'nextPage' => -1,
             ],
         ];
