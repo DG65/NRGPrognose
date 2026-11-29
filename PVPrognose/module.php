@@ -143,9 +143,9 @@ class PVPrognose extends IPSModule
         '🧙 New: setup assistant (Symcon 9.1 or newer). Under “PV generators” a new button leads step by step through the location, the generators (name, power, tilt and direction, also from a program that counts differently, with an optional measured power), further generators and the AC power. With “OK” the generators are appended to the saved list and saved at once; nothing is removed, the previous list is kept as a backup and the button “Restore last generator list” brings it back. Afterwards close the form without saving and open it again. With an older Symcon version the form stays as it is.',
         '📊 Fixed: a plant where only some generators have a measured power. The forecast accuracy compared the forecast of the WHOLE plant with the power of only the measured generators, so the forecast looked too high (bias) and the level correction (residuals) could turn the whole forecast down. Now the forecast is compared proportionally (by the kWp of the measured generators) and the line “Accuracy” says so. It is an approximation: it assumes the same yield per kWp for all generators.',
         '🧭 The warning in the azimuth converter is more precise: “That is north” stays for real north, an orientation in between (for example north-west, 138°) now says “close to north”.',
-        '🔑 New: license for commercial use. A plant above 30 kWp PV power or 30 kW inverter power (field “AC power of the plant”) counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.',
+        '🔑 New: license for commercial use. A plant above 30 kWp PV power or 30 kW inverter power (field “AC (inverter) power of the plant”) counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.',
         '🧩 Fixed: several orientations on one inverter (question from the forum, thanks!). If one power variable was entered in several generator rows, it was counted several times in the forecast accuracy and the self-calibration compared it with only one row. Now it counts once, the self-calibration skips such rows, and the line “Archive” warns. For an inverter with several orientations, enter its power in only one row and switch “Calibrate” off there.',
-        '⚡ New: AC power of the plant (suggestion from the forum, thanks!). If the DC power of the generators is clearly higher than the inverters’ AC power (for example 2.1 MWp on 1.8 MW), enter the AC power under the generator list: the forecast then stays at or below it, which lowers the midday peaks on sunny days. Days on which the plant reaches the limit are left out of the self-calibration. Default 0 = no limit, nothing changes for existing installations.',
+        '⚡ New: AC (inverter) power of the plant (suggestion from the forum, thanks!). If the DC power of the generators is clearly higher than the inverters’ AC power (for example 2.1 MWp on 1.8 MW), enter the AC power under the generator list: the forecast then stays at or below it, which lowers the midday peaks on sunny days. Days on which the plant reaches the limit are left out of the self-calibration. Default 0 = no limit, nothing changes for existing installations.',
         '🔍 New: plant check with PVGIS (suggestion from the forum, thanks!). The button “Check plant with PVGIS” under the generator list compares your saved generators with PVGIS of the European Commission: the expected yield of a typical year, the best orientation at your location and how close yours is to it. With a wrong azimuth (for example 180° copied from another program) it warns. If the measured power is archived, the measured yield of the last 365 days is compared as well. Only on a button press, location, power, tilt and azimuth are sent to PVGIS; nothing is changed and the forecast stays untouched.',
         '🔄 New: azimuth converter under the generator list (note from the forum, thanks!). Other programs count the direction of a roof differently, for example Home Assistant “Open-Meteo Solar Forecast” (compass, 180° = south) or Solcast (counter-clockwise from north, west = +90°). Pick how the other program counts, enter its value and press “Convert”; you get the value for this module (0° = south) and the compass direction. The result is not written for you, you enter it in the “Azimuth” column.',
         '🧭 New in the form: a line under the generator list shows which direction your generators face and warns if they point north (question from the forum, thanks!). In this module 0° = south, −90° = east, +90° = west, ±180° = north; some programs count 180° = south. Taken over unchanged, the system would face north for the module and the forecast would come out at a fraction of the real value.',
@@ -789,15 +789,15 @@ class PVPrognose extends IPSModule
         $kwp = 0.0;
         foreach ($this->pvGenerators() as $g) { $kwp += max(0.0, (float)$g['kwp']); }
         if ($kwp <= 0.0) {
-            return $this->t('ℹ️ AC power: %s kW is set, but no generator with kWp is entered yet.', $this->shortNumber($lim));
+            return $this->t('ℹ️ AC (inverter) power: %s kW is set, but no generator with kWp is entered yet.', $this->shortNumber($lim));
         }
         if ($lim < 0.2 * $kwp) {
-            return $this->t('⚠️ AC power: %s kW is far below the DC power of %s kWp (a fifth or less). Is the value entered in kW?', $this->shortNumber($lim), $this->shortNumber($kwp));
+            return $this->t('⚠️ AC (inverter) power: %s kW is far below the DC power of %s kWp (a fifth or less). Is the value entered in kW?', $this->shortNumber($lim), $this->shortNumber($kwp));
         }
         if ($lim >= $kwp) {
-            return $this->t('ℹ️ AC power: %s kW is not below the DC power of %s kWp, so it never limits the forecast.', $this->shortNumber($lim), $this->shortNumber($kwp));
+            return $this->t('ℹ️ AC (inverter) power: %s kW is not below the DC power of %s kWp, so it never limits the forecast.', $this->shortNumber($lim), $this->shortNumber($kwp));
         }
-        return $this->t('✅ AC power: the forecast stays at or below %s kW (DC power %s kWp, ratio %s). Days at the limit are left out of the self-calibration.', $this->shortNumber($lim), $this->shortNumber($kwp), $this->shortNumber($kwp / $lim));
+        return $this->t('✅ AC (inverter) power: the forecast stays at or below %s kW (DC power %s kWp, ratio %s). Days at the limit are left out of the self-calibration.', $this->shortNumber($lim), $this->shortNumber($kwp), $this->shortNumber($kwp / $lim));
     }
 
     /** Himmelsrichtung zu einem Azimut dieses Moduls (0° = Süd, Ost negativ, West positiv, ±180° = Nord). */
@@ -873,14 +873,39 @@ class PVPrognose extends IPSModule
         return $this->wizardEnabled() && function_exists('IPS_GetKernelVersion') && version_compare((string)@IPS_GetKernelVersion(), '9.1', '>=');
     }
 
-    /** Breite/Länge der Symcon-Standortinstanz (nur lesend) oder null. */
+    /** Breite/Länge der Symcon-Standortinstanz (Kerninstanz „Location“, Eigenschaft „Location“ als JSON; nur lesend) oder null. */
     private function symconLocation(): ?array
     {
         $ids = function_exists('IPS_GetInstanceListByModuleID') ? @IPS_GetInstanceListByModuleID(self::LOCATION_GUID) : [];
-        if (!is_array($ids) || count($ids) === 0) { return null; }
-        $lat = (float)@IPS_GetProperty((int)$ids[0], 'Latitude');
-        $lon = (float)@IPS_GetProperty((int)$ids[0], 'Longitude');
-        return ($lat != 0.0 || $lon != 0.0) ? [$lat, $lon] : null;
+        foreach ((is_array($ids) ? $ids : []) as $id) {
+            $l = json_decode((string)@IPS_GetProperty((int)$id, 'Location'), true);
+            if (is_array($l) && ((float)($l['latitude'] ?? 0) != 0.0 || (float)($l['longitude'] ?? 0) != 0.0)) {
+                return [(float)$l['latitude'], (float)$l['longitude']];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Standortbestimmung wie in der Verschattung: ein schon eingetragener Standort dieses Moduls hat Vorrang (nicht der
+     * Platzhalter 49,0 / 9,0), sonst der Standort der Symcon-Installation (Standortinstanz), sonst muss der Nutzer ihn auf der
+     * Karte wählen. Rückgabe [Breite, Länge, Quelle own|symcon|none].
+     */
+    private function wizardLocationSource(): array
+    {
+        $lat = (float)$this->ReadPropertyFloat('PVF_Latitude');
+        $lon = (float)$this->ReadPropertyFloat('PVF_Longitude');
+        if (!(abs($lat - 49.0) < 0.0005 && abs($lon - 9.0) < 0.0005) && ($lat != 0.0 || $lon != 0.0)) { return [$lat, $lon, 'own']; }
+        $sym = $this->symconLocation();
+        return ($sym !== null) ? [$sym[0], $sym[1], 'symcon'] : [0.0, 0.0, 'none'];
+    }
+
+    /** Breite/Länge aus dem Wert eines SelectLocation-Felds (JSON {"latitude":…,"longitude":…}) oder null. */
+    private function parseLocation(string $location): ?array
+    {
+        $l = json_decode($location, true);
+        if (!is_array($l) || !isset($l['latitude'], $l['longitude']) || !is_numeric($l['latitude']) || !is_numeric($l['longitude'])) { return null; }
+        return [(float)$l['latitude'], (float)$l['longitude']];
     }
 
     private function wizardBuffer(): array
@@ -901,9 +926,14 @@ class PVPrognose extends IPSModule
         $this->wizardSave(['lat' => null, 'lon' => null, 'rows' => []]);
     }
 
-    /** Seite „Standort“: '' = in Ordnung, sonst die Fehlermeldung. */
-    public function WizardValidateLocation(float $lat, float $lon): string
+    /** Seite „Standort“ (Wert des Kartenfelds als JSON): '' = in Ordnung, sonst die Fehlermeldung. */
+    public function WizardValidateLocation(string $location): string
     {
+        $pos = $this->parseLocation($location);
+        if ($pos === null || ($pos[0] == 0.0 && $pos[1] == 0.0)) {
+            return $this->t('⚠️ Please choose the location of the system on the map.');
+        }
+        list($lat, $lon) = $pos;
         if (!is_finite($lat) || !is_finite($lon) || abs($lat) > 90.0 || abs($lon) > 180.0) {
             return $this->t('⚠️ Please enter valid coordinates (latitude −90 … 90, longitude −180 … 180).');
         }
@@ -913,11 +943,13 @@ class PVPrognose extends IPSModule
         return '';
     }
 
-    public function WizardSetLocation(float $lat, float $lon): void
+    public function WizardSetLocation(string $location): void
     {
+        $pos = $this->parseLocation($location);
+        if ($pos === null) { return; }
         $b = $this->wizardBuffer();
-        $b['lat'] = round($lat, 6);
-        $b['lon'] = round($lon, 6);
+        $b['lat'] = round($pos[0], 6);
+        $b['lon'] = round($pos[1], 6);
         $this->wizardSave($b);
     }
 
@@ -987,7 +1019,7 @@ class PVPrognose extends IPSModule
             $items[] = ['type' => 'Label', 'caption' => '• ' . $line];
         }
         if (count($b['rows']) === 0) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('No generator entered.')]; }
-        if ($ac > 0.0) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('AC power of the plant: %s kW', $this->licenseNumber($ac))]; }
+        if ($ac > 0.0) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('AC (inverter) power of the plant: %s kW', $this->licenseNumber($ac))]; }
         $items[] = ['type' => 'Label', 'caption' => $this->t('With “OK” the generators are appended to the saved list and saved at once; nothing is removed. The previous list is kept as a backup (button “Restore last generator list”). Then close this form without saving, open it again and press “Check plant with PVGIS”.')];
         return $items;
     }
@@ -1082,26 +1114,26 @@ class PVPrognose extends IPSModule
     /** Der Assistent als PopupButton mit Seiten (nur ab Symcon 9.1 in das Formular eingesetzt). */
     private function setupWizard(): array
     {
-        $lat = (float)$this->ReadPropertyFloat('PVF_Latitude');
-        $lon = (float)$this->ReadPropertyFloat('PVF_Longitude');
-        $hint = $this->t('Look the coordinates up on a map service (right-click on your house).');
-        if (abs($lat - 49.0) < 0.0005 && abs($lon - 9.0) < 0.0005) {
-            $loc = $this->symconLocation();
-            if ($loc !== null) { $lat = $loc[0]; $lon = $loc[1]; $hint = $this->t('Taken from the location of your Symcon installation. Please check that it is the location of the system.'); }
-        }
+        $src = $this->wizardLocationSource();
+        $hints = [
+            'own'    => $this->t('✏️ Taken from the location already entered in this form (latitude and longitude).'),
+            'symcon' => $this->t('🔗 Taken from the location of your Symcon installation (Location instance). Please check that it is the location of the system.'),
+            'none'   => $this->t('No location known yet. Choose the location of the system on the map.'),
+        ];
+        $locArg = 'is_string($WizardLocation) ? $WizardLocation : json_encode($WizardLocation)';
         $nothing = '// nothing to undo';
         $pages = [
             [
                 'name' => 'location',
                 'caption' => 'Location',
                 'items' => [
-                    ['type' => 'Label', 'caption' => 'The weather data are looked up for this place. Please enter the real coordinates of your system.'],
-                    ['type' => 'NumberSpinner', 'name' => 'WizardLat', 'caption' => 'Latitude', 'digits' => 6, 'minimum' => -90, 'maximum' => 90, 'suffix' => ' °', 'value' => $lat],
-                    ['type' => 'NumberSpinner', 'name' => 'WizardLon', 'caption' => 'Longitude', 'digits' => 6, 'minimum' => -180, 'maximum' => 180, 'suffix' => ' °', 'value' => $lon],
-                    ['type' => 'Label', 'name' => 'WizardLocationHint', 'caption' => $hint],
+                    ['type' => 'Label', 'caption' => 'The weather data are looked up for this place. It must be the location of the PV system.'],
+                    ['type' => 'SelectLocation', 'name' => 'WizardLocation', 'caption' => 'Location of the system',
+                        'value' => json_encode(['latitude' => $src[0], 'longitude' => $src[1]]), 'visible' => $src[2] === 'none'],
+                    ['type' => 'Label', 'name' => 'WizardLocationHint', 'caption' => $hints[$src[2]]],
                 ],
-                'validate' => 'return PVF_WizardValidateLocation($id, $WizardLat, $WizardLon);',
-                'onConfirm' => 'PVF_WizardSetLocation($id, $WizardLat, $WizardLon);',
+                'validate' => 'return PVF_WizardValidateLocation($id, ' . $locArg . ');',
+                'onConfirm' => 'PVF_WizardSetLocation($id, ' . $locArg . ');',
                 'onUndo' => $nothing,
             ],
             [
@@ -1132,10 +1164,10 @@ class PVPrognose extends IPSModule
             ],
             [
                 'name' => 'ac',
-                'caption' => 'AC power',
+                'caption' => 'Inverter power',
                 'items' => [
                     ['type' => 'Label', 'caption' => 'Optional: if the DC power of the generators is clearly higher than the AC power of the inverters (for example 2.1 MWp on 1.8 MW), enter the AC power. The forecast then stays at or below it. 0 = no limit.'],
-                    ['type' => 'NumberSpinner', 'name' => 'WizardAC', 'caption' => 'AC power of the plant', 'digits' => 1, 'minimum' => 0, 'maximum' => 1000000, 'suffix' => ' kW', 'value' => (float)$this->ReadPropertyFloat('PVF_ACLimit')],
+                    ['type' => 'NumberSpinner', 'name' => 'WizardAC', 'caption' => 'AC (inverter) power of the plant', 'digits' => 1, 'minimum' => 0, 'maximum' => 1000000, 'suffix' => ' kW', 'value' => (float)$this->ReadPropertyFloat('PVF_ACLimit')],
                 ],
                 'nextPage' => 'summary',
             ],
