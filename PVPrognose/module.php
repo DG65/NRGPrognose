@@ -138,9 +138,9 @@ class PVPrognose extends IPSModule
     // „Was ist neu"-Banner — Vergleich läuft gegen den STRING NEWS_VERSION,
     // jede Erhöhung zeigt den Banner erneut, bis bestätigt. Nur bei
     // nutzerrelevanten Änderungsrunden hochziehen, nicht bei jedem Patch.
-    private const NEWS_VERSION = '0.31 (Build 186)';
+    private const NEWS_VERSION = '0.31 (Build 187)';
     private const NEWS_ITEMS = [
-        '🧙 New: setup assistant (Symcon 9.1 or newer). Under “PV generators” a new button leads step by step through the location, the generators (name, number and power of the modules, tilt and direction, also from a program that counts differently, with an optional measured power and module size), further generators and the inverter power. With “OK” location and inverter power are written into the form; nothing is saved until you press “Apply changes”. The generators are shown with all their values, ready to add with “+” under the generator list (the console does not accept a list filled from outside). With an older Symcon version the form stays as it is.',
+        '🧙 New: setup assistant (Symcon 9.1 or newer). Under “PV generators” a new button leads step by step through the location, the generators (name, number and power of the modules, tilt and direction, also from a program that counts differently, with an optional measured power and module size), further generators and the inverter power. With “OK” location and inverter power are written into the form; nothing is saved until you press “Apply changes”. The generators are put into the generator list if it is still empty (this is a trial: it is not yet confirmed that the console accepts it), and they are always shown with all their values, ready to add with “+” under the list. With an older Symcon version the form stays as it is.',
         '📊 Fixed: a plant where only some generators have a measured power. The forecast accuracy compared the forecast of the WHOLE plant with the power of only the measured generators, so the forecast looked too high (bias) and the level correction (residuals) could turn the whole forecast down. Now the forecast is compared proportionally (by the kWp of the measured generators) and the line “Accuracy” says so. It is an approximation: it assumes the same yield per kWp for all generators.',
         '🧭 The warning in the azimuth converter is more precise: “That is north” stays for real north, an orientation in between (for example north-west, 138°) now says “close to north”.',
         '🔑 New: license for commercial use. A plant above 30 kWp PV power or 30 kW inverter power (field “Inverter power (AC) of the plant”) counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.',
@@ -853,11 +853,12 @@ class PVPrognose extends IPSModule
     private const LOCATION_GUID = '{45E97A63-F870-408A-B259-2933F7EABF74}';
 
     /**
-     * Schalter des Assistenten (protected = Testnaht des Prüfstands). Der Assistent schreibt NUR die einfachen Formularfelder
-     * (Standort, Wechselrichterleistung) per UpdateFormField; das hat am Gerät funktioniert. Die Generatorliste schreibt er NIE:
-     * UpdateFormField(values) füllte sie nicht (Dietmars Test 30.11.2026, leere Testinstanz: Liste blieb von Anfang an leer), und
-     * in Build 177 bis 179 war eine gefüllte Liste danach leer gespeichert. Die Generatoren stehen deshalb als Text mit allen
-     * Werten in der Meldung und werden mit „+“ unter der Liste eingetragen.
+     * Schalter des Assistenten (protected = Testnaht des Prüfstands). Der Assistent schreibt NUR per UpdateFormField in
+     * Formularfelder, nie in Eigenschaften. Standort und Wechselrichterleistung (einfache Felder, Parameter „value“) kamen am Gerät
+     * an. Die Generatorliste füllte UpdateFormField mit dem Parameter „values“ NICHT (Dietmars Test 30.11.2026), und in Build 177
+     * bis 179 war eine gefüllte Liste danach leer gespeichert. Build 187 versucht den Parameter „value“ (Symcon-Doku: Änderung
+     * eines Feldwerts mit gleichnamiger Eigenschaft), aber NUR wenn gespeicherte Liste und Anzeige leer sind. Der Text zum Eintragen
+     * mit „+“ steht immer in der Meldung, als Rückfall.
      */
     protected function wizardEnabled(): bool
     {
@@ -1021,20 +1022,40 @@ class PVPrognose extends IPSModule
         foreach ($b['rows'] as $r) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->wizardRowText($r)]; }
         if (count($b['rows']) === 0) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('No generator entered.')]; }
         if ($ac > 0.0) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('Inverter power (AC) of the plant: %s kW', $this->licenseNumber($ac))]; }
-        $items[] = ['type' => 'Label', 'caption' => $this->t('With “OK” location and inverter power are written into the form. The generators are shown afterwards with all values: add them yourself with “+” under the generator list. Nothing is saved until you press “Apply changes”.')];
+        $items[] = ['type' => 'Label', 'caption' => $this->t('With “OK” location and inverter power are written into the form and the generators are put into the generator list if it is still empty. They are also shown afterwards with all values; if the list stays empty, add them yourself with “+”. Nothing is saved until you press “Apply changes”.')];
         return $items;
     }
 
+    /** Spalten einer Zeile der Generatorliste, in der Reihenfolge der Liste (Eigenschaft PVGenerators). */
+    private function wizardRow(array $r): array
+    {
+        return [
+            'Name' => (string)$r['Name'], 'Tilt' => (float)$r['Tilt'], 'Azimuth' => (float)$r['Azimuth'], 'kWp' => (float)$r['kWp'],
+            'Modules' => (int)($r['Modules'] ?? 0), 'ModuleLength' => (int)($r['ModuleLength'] ?? 0), 'ModuleWidth' => (int)($r['ModuleWidth'] ?? 0), 'Factor' => 1.0,
+            'Calibrate' => ((int)$r['PowerVar'] > 0), 'PowerVar' => (int)$r['PowerVar'], 'Invert' => false, 'SolcastId' => '',
+        ];
+    }
+
+    /** Die gespeicherte Generatorliste (Eigenschaft), nie nur die Anzeige im Formular. */
+    private function savedGeneratorRows(): array
+    {
+        $rows = json_decode((string)$this->ReadPropertyString('PVGenerators'), true);
+        return is_array($rows) ? array_values($rows) : [];
+    }
+
     /**
-     * „OK“ auf der Zusammenfassung: schreibt NUR die einfachen Formularfelder (UpdateFormField): Breite, Länge und
-     * Wechselrichterleistung. Die Generatorliste wird nie geschrieben (die Console nimmt das Befüllen der Liste nicht an); die
-     * Generatoren stehen mit allen Werten als Text in der Meldung und werden mit „+“ unter der Liste eingetragen.
-     * Gespeichert wird erst mit „Änderungen übernehmen“.
+     * „OK“ auf der Zusammenfassung: schreibt NUR per UpdateFormField: Breite, Länge und Wechselrichterleistung in ihre Felder und,
+     * als Versuch, die Generatoren in die Liste (Parameter „value“), aber nur wenn die GESPEICHERTE Liste und die Anzeige im
+     * Formular leer sind: eine gefüllte Liste wird nie überschrieben. Die Generatoren stehen immer auch als Text in der Meldung,
+     * zum Eintragen mit „+“, falls die Liste leer bleibt. Gespeichert wird erst mit „Änderungen übernehmen“.
      */
-    public function WizardApply(float $ac): string
+    public function WizardApply(string $currentList, float $ac): string
     {
         $b = $this->wizardBuffer();
         if (count($b['rows']) === 0 && $b['lat'] === null && $ac <= 0.0) { return $this->t('Nothing to enter.'); }
+        $cur = json_decode($currentList, true);
+        if (is_string($cur)) { $cur = json_decode($cur, true); }   // doppelt codiert
+        $listEmpty = count($this->savedGeneratorRows()) === 0 && (!is_array($cur) || count($cur) === 0);
         $lines = [];
         if ($b['lat'] !== null) {
             $this->UpdateFormField('PVF_Latitude', 'value', (float)$b['lat']);
@@ -1046,7 +1067,14 @@ class PVPrognose extends IPSModule
             $lines[] = $this->t('Inverter power (AC) entered.');
         }
         if (count($b['rows']) > 0) {
-            $lines[] = $this->t('Please add the generators yourself with “+” under the generator list, with these values:');
+            if ($listEmpty) {
+                $rows = [];
+                foreach ($b['rows'] as $r) { $rows[] = $this->wizardRow($r); }
+                $this->UpdateFormField('PVGenerators', 'value', json_encode($rows));
+                $lines[] = $this->t('The generators were put into the list. Please check the list: if it is still empty, add the generators yourself with “+” under the list, with these values:');
+            } else {
+                $lines[] = $this->t('The generator list already has entries, so it was not changed. Please add the generators yourself with “+” under the list, with these values:');
+            }
             $total = 0.0;
             foreach ($b['rows'] as $r) { $lines[] = '• ' . $this->wizardEntryText($r); $total += (float)$r['kWp']; }
             if (count($b['rows']) > 1) { $lines[] = $this->t('Total: %s kWp.', $this->shortNumber($total)); }
@@ -1158,7 +1186,7 @@ class PVPrognose extends IPSModule
                 'name' => 'summary',
                 'caption' => 'Summary',
                 'items' => 'return PVF_WizardSummaryItems($id, $WizardAC);',
-                'onConfirm' => 'echo PVF_WizardApply($id, $WizardAC);',
+                'onConfirm' => 'echo PVF_WizardApply($id, json_encode($PVGenerators), $WizardAC);',
                 'nextPage' => -1,
             ],
         ];
