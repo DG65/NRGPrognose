@@ -1141,6 +1141,10 @@ class Lastprognose extends IPSModule
         $info = ['state' => 'free', 'daysLeft' => 0, 'licensee' => '', 'reason' => '', 'text' => '', 'licensed' => true];
         $kwp = 0.0;
         $acKw = 0.0;
+        // Der Prüfbaustein durchsucht fremde Instanzen. Warnungen von Symcon (z. B. „Modul mit der GUID … nicht gefunden“
+        // bei einer Instanz, deren Modul nicht geladen ist) dürfen nie in die Ausgabe geraten: sie würden das
+        // Konfigurationsformular zerstören (JSON mit vorangestelltem Text).
+        set_error_handler(function () { return true; });
         try {
             list($kwp, $acKw) = $this->plantSize();
             $now = time();
@@ -1160,6 +1164,8 @@ class Lastprognose extends IPSModule
             }
         } catch (\Throwable $e) {
             $this->log(LFC_LOG_BASIC, $this->t('License check failed: %s', $e->getMessage()));
+        } finally {
+            restore_error_handler();
         }
         $info['kwp'] = $kwp;
         $info['acKw'] = $acKw;

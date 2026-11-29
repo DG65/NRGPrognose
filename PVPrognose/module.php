@@ -1218,6 +1218,10 @@ class PVPrognose extends IPSModule
         foreach ($this->pvGenerators() as $g) { $kwp += max(0.0, (float)$g['kwp']); }
         $acKw = max(0.0, (float)$this->ReadPropertyFloat('PVF_ACLimit'));
         $info = ['state' => 'free', 'daysLeft' => 0, 'licensee' => '', 'reason' => '', 'text' => '', 'licensed' => true];
+        // Der Prüfbaustein durchsucht fremde Instanzen. Warnungen von Symcon (z. B. „Modul mit der GUID … nicht gefunden“
+        // bei einer Instanz, deren Modul nicht geladen ist) dürfen nie in die Ausgabe geraten: sie würden das
+        // Konfigurationsformular zerstören (JSON mit vorangestelltem Text).
+        set_error_handler(function () { return true; });
         try {
             $now = time();
             $own = $this->ReadAttributeInteger('LicenseSince');
@@ -1236,6 +1240,8 @@ class PVPrognose extends IPSModule
             }
         } catch (\Throwable $e) {
             $this->log(PVF_LOG_BASIC, $this->t('License check failed: %s', $e->getMessage()));
+        } finally {
+            restore_error_handler();
         }
         $info['kwp'] = $kwp;
         $info['acKw'] = $acKw;

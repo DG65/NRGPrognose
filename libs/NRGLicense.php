@@ -20,7 +20,7 @@ declare(strict_types=1);
 if (!class_exists('NRGLicense', false)) {
     class NRGLicense
     {
-        public const VERSION = '1.1.0';
+        public const VERSION = '1.1.1';
         public const LIMIT_KWP = 30.0;
         public const LIMIT_KW = 30.0;
         public const TRIAL_DAYS = 30;
@@ -132,13 +132,19 @@ if (!class_exists('NRGLicense', false)) {
             }
             $found = '';
             foreach (IPS_GetInstanceList() as $id) {
-                $inst = IPS_GetInstance($id);
-                $mod = IPS_GetModule($inst['ModuleInfo']['ModuleID']);
-                $lib = @IPS_GetLibrary($mod['LibraryID']);
+                $inst = @IPS_GetInstance($id);
+                if (!is_array($inst) || !isset($inst['ModuleInfo']['ModuleID'])) {
+                    continue;
+                }
+                $mod = @IPS_GetModule($inst['ModuleInfo']['ModuleID']);
+                if (!is_array($mod)) {
+                    continue; // Modul nicht geladen: Warnung würde das Formular-JSON zerstören
+                }
+                $lib = @IPS_GetLibrary($mod['LibraryID'] ?? '');
                 if (!is_array($lib) || ($lib['Author'] ?? '') !== self::AUTHOR) {
                     continue;
                 }
-                $cfg = json_decode(IPS_GetConfiguration($id), true);
+                $cfg = json_decode((string) @IPS_GetConfiguration($id), true);
                 if (is_array($cfg) && isset($cfg[self::PROPERTY]) && trim((string) $cfg[self::PROPERTY]) !== '') {
                     $found = trim((string) $cfg[self::PROPERTY]);
                     break;
@@ -159,9 +165,15 @@ if (!class_exists('NRGLicense', false)) {
             if (!is_array(self::$sinceCache) || (time() - self::$sinceCache[0]) >= self::CACHE_SECONDS) {
                 $min = 0;
                 foreach (IPS_GetInstanceList() as $id) {
-                    $inst = IPS_GetInstance($id);
-                    $mod = IPS_GetModule($inst['ModuleInfo']['ModuleID']);
-                    $lib = @IPS_GetLibrary($mod['LibraryID']);
+                    $inst = @IPS_GetInstance($id);
+                if (!is_array($inst) || !isset($inst['ModuleInfo']['ModuleID'])) {
+                    continue;
+                }
+                    $mod = @IPS_GetModule($inst['ModuleInfo']['ModuleID']);
+                if (!is_array($mod)) {
+                    continue; // Modul nicht geladen: Warnung würde das Formular-JSON zerstören
+                }
+                    $lib = @IPS_GetLibrary($mod['LibraryID'] ?? '');
                     if (!is_array($lib) || ($lib['Author'] ?? '') !== self::AUTHOR) {
                         continue;
                     }
