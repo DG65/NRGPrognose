@@ -154,7 +154,7 @@ The module is free for private and non-commercial use (PolyForm Noncommercial 1.
 
 Under “PV generators” in the form, the button “Setup assistant: add generators” opens an assistant with several pages:
 
-1. **Location:** latitude and longitude. If the form still shows the placeholder 49.0 / 9.0, the assistant suggests the location of your Symcon installation (read only).
+1. **Location:** on a **map** (the marker is preset to the location of your Symcon installation; move it to the roof of the system). The same map is available in the form under “Forecast source” as the button “Choose the location on the map”.
 2. **Generator:** name, **number of modules and power of one module in Wp** (from the data sheet or label; the assistant calculates the kWp of the generator itself, there is no module database), tilt and direction. Module length and width are optional (data sheet, only for the module area). Enter the direction the way your program counts it (like this module, compass as in Home Assistant, or Solcast); the assistant converts it. Optionally select the archived power variable of the inverter. A variable that is already entered for another generator or is not archived is rejected.
 3. **Another generator?** Then page 2 starts again. “Back” removes the generator entered last.
 4. **inverter power (AC)** (optional).

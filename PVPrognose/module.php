@@ -363,6 +363,10 @@ class PVPrognose extends IPSModule
         }
         unset($el);
 
+        // Standort auf der Karte wählen: der Marker steht auf dem eingetragenen Standort, sonst auf dem der Symcon-Installation.
+        $locSrc = $this->wizardLocationSource();
+        $this->patchElementByName($form['elements'], 'MapLocation', ['value' => json_encode(['latitude' => $locSrc[0], 'longitude' => $locSrc[1]])]);
+
         // Einrichtungsassistent (nur ab Symcon 9.1): als erstes Element im Panel „PV-Generatoren“.
         if ($this->wizardAvailable() || $this->hasGeneratorBackup()) {
             foreach ($form['elements'] as &$pel) {
@@ -582,6 +586,9 @@ class PVPrognose extends IPSModule
                 if (isset($el[$child]) && is_array($el[$child]) && $this->patchElementByName($el[$child], $name, $patch)) {
                     return true;
                 }
+            }
+            if (isset($el['popup']['items']) && is_array($el['popup']['items']) && $this->patchElementByName($el['popup']['items'], $name, $patch)) {
+                return true;
             }
         }
         return false;
@@ -889,17 +896,20 @@ class PVPrognose extends IPSModule
     }
 
     /**
-     * Standortbestimmung wie in der Verschattung: ein schon eingetragener Standort dieses Moduls hat Vorrang (nicht der
-     * Platzhalter 49,0 / 9,0), sonst der Standort der Symcon-Installation (Standortinstanz), sonst muss der Nutzer ihn auf der
-     * Karte wählen. Rückgabe [Breite, Länge, Quelle own|symcon|none].
+     * Vorbelegung der Karte (Dietmar 30.11.2026: „am besten mit den Koordinaten aus Symcon“): zuerst der Standort der
+     * Symcon-Installation (Standortinstanz), sonst ein schon in diesem Formular eingetragener Standort (nicht der Platzhalter
+     * 49,0 / 9,0), sonst muss der Nutzer ihn auf der Karte wählen. Rückgabe [Breite, Länge, Quelle symcon|own|none,
+     * eingetragene Breite, eingetragene Länge (oder null)].
      */
     private function wizardLocationSource(): array
     {
         $lat = (float)$this->ReadPropertyFloat('PVF_Latitude');
         $lon = (float)$this->ReadPropertyFloat('PVF_Longitude');
-        if (!(abs($lat - 49.0) < 0.0005 && abs($lon - 9.0) < 0.0005) && ($lat != 0.0 || $lon != 0.0)) { return [$lat, $lon, 'own']; }
+        $own = (!(abs($lat - 49.0) < 0.0005 && abs($lon - 9.0) < 0.0005) && ($lat != 0.0 || $lon != 0.0)) ? [$lat, $lon] : null;
         $sym = $this->symconLocation();
-        return ($sym !== null) ? [$sym[0], $sym[1], 'symcon'] : [0.0, 0.0, 'none'];
+        if ($sym !== null) { return [$sym[0], $sym[1], 'symcon', $own[0] ?? null, $own[1] ?? null]; }
+        if ($own !== null) { return [$own[0], $own[1], 'own', $own[0], $own[1]]; }
+        return [0.0, 0.0, 'none', null, null];
     }
 
     /** Breite/Länge aus dem Wert eines SelectLocation-Felds (JSON {"latitude":…,"longitude":…}) oder null. */
@@ -943,6 +953,17 @@ class PVPrognose extends IPSModule
             return $this->t('⚠️ 49.0 / 9.0 is only the placeholder of the form. Please enter the real coordinates of your system.');
         }
         return '';
+    }
+
+    /** Knopf „Diesen Standort übernehmen“ im Karten-Fenster des Formulars: schreibt Breite und Länge in ihre Felder (gespeichert wird mit „Änderungen übernehmen“). */
+    public function UseLocation(string $location): string
+    {
+        $err = $this->WizardValidateLocation($location);
+        if ($err !== '') { return $err; }
+        $pos = $this->parseLocation($location);
+        $this->UpdateFormField('PVF_Latitude', 'value', round($pos[0], 6));
+        $this->UpdateFormField('PVF_Longitude', 'value', round($pos[1], 6));
+        return $this->t('✅ The location was entered into the fields latitude and longitude. Please press “Apply changes”.');
     }
 
     public function WizardSetLocation(string $location): void
@@ -1136,8 +1157,9 @@ class PVPrognose extends IPSModule
     {
         $src = $this->wizardLocationSource();
         $hints = [
-            'own'    => $this->t('✏️ Taken from the location already entered in this form (latitude and longitude).'),
-            'symcon' => $this->t('🔗 Taken from the location of your Symcon installation (Location instance). Please check that it is the location of the system.'),
+            'own'    => $this->t('✏️ The marker is at the location already entered in this form. Move it if the system is somewhere else.'),
+            'symcon' => $this->t('🔗 The marker is at the location of your Symcon installation (Location instance). Please check that it is the location of the system and move the marker if not.'),
+            'symcon_diff' => $this->t('🔗 The marker is at the location of your Symcon installation (Location instance). In this form %s° / %s° is entered so far. Please check which one is the location of the system and move the marker if needed.', (string)round((float)$src[3], 6), (string)round((float)$src[4], 6)),
             'none'   => $this->t('No location known yet. Choose the location of the system on the map.'),
         ];
         $locArg = 'is_string($WizardLocation) ? $WizardLocation : json_encode($WizardLocation)';
@@ -1147,10 +1169,10 @@ class PVPrognose extends IPSModule
                 'name' => 'location',
                 'caption' => 'Location',
                 'items' => [
-                    ['type' => 'Label', 'caption' => 'The weather data are looked up for this place. It must be the location of the PV system.'],
+                    ['type' => 'Label', 'caption' => 'The weather data are looked up for this place. It must be the location of the PV system. Click on the map or move the marker to the roof of the system.'],
                     ['type' => 'SelectLocation', 'name' => 'WizardLocation', 'caption' => 'Location of the system',
-                        'value' => json_encode(['latitude' => $src[0], 'longitude' => $src[1]]), 'visible' => $src[2] === 'none'],
-                    ['type' => 'Label', 'name' => 'WizardLocationHint', 'caption' => $hints[$src[2]]],
+                        'value' => json_encode(['latitude' => $src[0], 'longitude' => $src[1]])],
+                    ['type' => 'Label', 'name' => 'WizardLocationHint', 'caption' => $hints[($src[2] === 'symcon' && $src[3] !== null && (abs($src[3] - $src[0]) > 0.001 || abs($src[4] - $src[1]) > 0.001)) ? 'symcon_diff' : $src[2]]],
                 ],
                 'validate' => 'return PVF_WizardValidateLocation($id, ' . $locArg . ');',
                 'onConfirm' => 'PVF_WizardSetLocation($id, ' . $locArg . ');',

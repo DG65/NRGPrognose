@@ -185,6 +185,36 @@
                     ]
                 },
                 {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "PopupButton",
+                            "name": "MapLocationButton",
+                            "caption": "Choose the location on the map",
+                            "width": "460px",
+                            "popup": {
+                                "caption": "Location of the system",
+                                "items": [
+                                    {
+                                        "type": "Label",
+                                        "caption": "The marker shows the location of your Symcon installation (or, without one, the location entered in the fields above). Click on the map or move the marker to the roof of the system, then press “Use this location”."
+                                    },
+                                    {
+                                        "type": "SelectLocation",
+                                        "name": "MapLocation",
+                                        "caption": "Location of the system"
+                                    },
+                                    {
+                                        "type": "Button",
+                                        "caption": "Use this location",
+                                        "onClick": "echo PVF_UseLocation($id, is_string($MapLocation) ? $MapLocation : json_encode($MapLocation));"
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
                     "type": "Label",
                     "caption": "Open-Meteo: power = kWp × irradiance/1000 × performance ratio (with temperature derating). Forecast.Solar returns the power directly. Solcast needs an API key + one resource ID per generator."
                 },

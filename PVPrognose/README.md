@@ -155,7 +155,7 @@ Für die private und nicht-kommerzielle Nutzung ist das Modul frei (PolyForm Non
 
 Unter „PV-Generatoren“ im Formular öffnet der Knopf „Einrichtungsassistent: Generatoren“ einen Assistenten mit mehreren Seiten:
 
-1. **Standort:** Breite und Länge. Steht im Formular noch der Platzhalter 49,0 / 9,0, schlägt der Assistent den Standort deiner Symcon-Installation vor (nur lesend).
+1. **Standort:** auf einer **Karte** (der Marker ist mit dem Standort deiner Symcon-Installation vorbelegt; verschiebe ihn auf das Dach der Anlage). Dieselbe Karte gibt es im Formular unter „Vorhersagequelle“ als Knopf „Standort auf der Karte wählen“.
 2. **Generator:** Name, **Anzahl der Module und Leistung eines Moduls in Wp** (aus Datenblatt oder Typenschild; die kWp des Generators rechnet der Assistent selbst, eine Moduldatenbank gibt es nicht), Neigung und Richtung. Länge und Breite der Module sind optional (Datenblatt, nur für die Modulfläche). Die Richtung gibst du so ein, wie dein Programm sie zählt (wie in diesem Modul, Kompass wie in Home Assistant oder Solcast); der Assistent rechnet sie um. Optional wählst du die archivierte Leistungsvariable des Wechselrichters. Eine Variable, die schon bei einem anderen Generator eingetragen ist oder nicht archiviert wird, lehnt der Assistent ab.
 3. **Weiterer Generator?** Dann beginnt Seite 2 von vorn. „Zurück“ nimmt den zuletzt eingegebenen Generator wieder heraus.
 4. **Wechselrichterleistung (AC)** (optional).
