@@ -913,11 +913,9 @@ class PVPrognose extends IPSModule
         if (!is_finite($kwp) || $kwp <= 0.0 || $kwp > 1000.0) { return $this->t('⚠️ Please enter the power in kWp (more than 0, at most 1000).'); }
         if (!is_finite($tilt) || $tilt < 0.0 || $tilt > 90.0) { return $this->t('⚠️ The tilt must be between 0° and 90° (0° = flat, 90° = vertical).'); }
         if (!is_finite($azimuth) || abs($azimuth) > 360.0) { return $this->t('⚠️ Please enter an angle between −360° and 360°.'); }
-        if ($powerVar > 0) {
-            if (!IPS_VariableExists($powerVar)) { return $this->t('⚠️ The selected power variable does not exist.'); }
-            if (!$this->isLogged($this->archiveID(), $powerVar)) {
-                return $this->t('⚠️ The power variable is not archived. Switch on logging in the Archive for it, or leave the field empty (the forecast works without a measurement, only the self-calibration and the forecast accuracy need it).');
-            }
+        // „Gemessene Leistung“ ist optional: leer, 0 oder eine Auswahl, die es nicht gibt, zählt als „keine Messung“ und
+        // versperrt den Weg nie. Nur ein Widerspruch (dieselbe Variable bei zwei Generatoren) wird abgelehnt.
+        if ($powerVar > 0 && IPS_VariableExists($powerVar)) {
             $used = [];
             foreach ($this->pvGenerators() as $g) { if ($g['powervar'] > 0) { $used[(int)$g['powervar']] = true; } }
             foreach ($this->wizardBuffer()['rows'] as $r) { if ((int)($r['PowerVar'] ?? 0) > 0) { $used[(int)$r['PowerVar']] = true; } }
@@ -937,7 +935,7 @@ class PVPrognose extends IPSModule
             'Tilt'     => round($tilt, 1),
             'Azimuth'  => $this->azimuthFromSource($source, $azimuth),
             'kWp'      => round($kwp, 3),
-            'PowerVar' => ($powerVar > 0) ? $powerVar : 0,
+            'PowerVar' => ($powerVar > 0 && IPS_VariableExists($powerVar)) ? $powerVar : 0,
         ];
         $this->wizardSave($b);
         // Felder für einen weiteren Generator vorbereiten (die Seitenauswahl hängt nicht von ihnen ab)
@@ -966,7 +964,10 @@ class PVPrognose extends IPSModule
         foreach ($b['rows'] as $r) {
             $az = (float)$r['Azimuth'];
             $line = $this->t('%s: %s kWp, tilt %s°, azimuth %s° (%s)', $r['Name'], $this->licenseNumber((float)$r['kWp']), $this->licenseNumber((float)$r['Tilt']), $this->licenseNumber($az), $this->azimuthDirection($az));
-            if ((int)$r['PowerVar'] > 0) { $line .= ', ' . $this->t('power variable #%d', (int)$r['PowerVar']); }
+            if ((int)$r['PowerVar'] > 0) {
+                $line .= ', ' . $this->t('power variable #%d', (int)$r['PowerVar']);
+                if (!$this->isLogged($this->archiveID(), (int)$r['PowerVar'])) { $line .= ' ' . $this->t('(⚠️ not archived: the self-calibration and the forecast accuracy cannot use it until logging is switched on in the Archive)'); }
+            }
             if (abs($az) > 135.0 && $this->ReadPropertyFloat('PVF_Latitude') >= 0.0) { $line .= ' ⚠️'; }
             $items[] = ['type' => 'Label', 'caption' => '• ' . $line];
         }
