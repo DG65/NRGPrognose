@@ -347,7 +347,21 @@
       "Solcast calls per day": "Solcast-Abrufe pro Tag",
       "Unit of the power variables": "Einheit der Leistungsvariablen",
       "Forecast errors: band only": "Prognosefehler: nur Band",
-      "Forecast errors: band + level": "Prognosefehler: Band + Pegel"
+      "Forecast errors: band + level": "Prognosefehler: Band + Pegel",
+      "License check failed: %s": "Lizenzprüfung fehlgeschlagen: %s",
+      "Licensed to %s.": "Lizenziert für %s.",
+      "Licensed.": "Lizenziert.",
+      "This installation is within the private-use limit (%d kWp / %d kW), no license key is needed.": "Diese Anlage liegt innerhalb der Grenze für die private Nutzung (%d kWp / %d kW), ein Lizenzschlüssel ist nicht nötig.",
+      "⛔ License required": "⛔ Lizenz erforderlich",
+      "⚠️ License required for this installation": "⚠️ Für diese Anlage ist eine Lizenz erforderlich",
+      "Enter the license key at the bottom of this form under “About this module”. The license applies to the whole NRG-Stack: one key is enough for all modules.": "Trage den Lizenzschlüssel unten in diesem Formular unter „Über dieses Modul“ ein. Die Lizenz gilt für den gesamten NRG-Stack: ein Schlüssel genügt für alle Module.",
+      "🔑 New: license for commercial use. A plant above 30 kWp PV power or 30 kW inverter power (field “AC power of the plant”) counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.": "🔑 Neu: Lizenz für die gewerbliche Nutzung. Eine Anlage über 30 kWp PV-Leistung oder 30 kW Wechselrichterleistung (Feld „AC-Leistung der Anlage“) gilt als gewerblich: Oben im Formular erscheint ein Hinweis, und nach 30 Tagen Probezeit pausiert die Prognose (sie liefert leere Daten mit licensed = false), bis ein Lizenzschlüssel eingetragen ist. Bis 30 kWp / 30 kW ändert sich nichts, das Modul bleibt für die private Nutzung kostenlos. Ein Schlüssel gilt für den ganzen NRG-Stack; trage ihn in einem beliebigen Modul unter „Über dieses Modul“ ein.",
+      "The license key covers version %d.x only.": "Der Lizenzschlüssel gilt nur für Version %d.x.",
+      "The license key is invalid.": "Der Lizenzschlüssel ist ungültig.",
+      "This system exceeds the private-use limit (PV over 30 kWp or inverter over 30 kW). Commercial use requires a license. Trial: %d days left. Contact: %s": "Diese Anlage liegt über der Grenze für private Nutzung (PV über 30 kWp oder Wechselrichter über 30 kW). Für gewerbliche Nutzung ist eine Lizenz nötig. Probezeit: noch %d Tage. Kontakt: %s",
+      "The trial has ended. Forecasts and planning are paused until a license key is entered. Devices are not switched off and no data is deleted. Contact: %s": "Die Probezeit ist abgelaufen. Prognose und Planung pausieren, bis ein Lizenzschlüssel eingetragen ist. Es werden keine Geräte abgeschaltet und keine Daten gelöscht. Kontakt: %s",
+      "License key present but cannot be verified (PHP sodium missing).": "Lizenzschlüssel vorhanden, kann aber nicht geprüft werden (PHP-Erweiterung sodium fehlt).",
+      "License key (commercial use only)": "Lizenzschlüssel (nur gewerblich)"
     }
   }
 }

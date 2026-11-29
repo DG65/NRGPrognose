@@ -3,7 +3,7 @@
 # Load forecast (Lastprognose)
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Module Version](https://img.shields.io/badge/Module_Version-0.28-blue)
+![Module Version](https://img.shields.io/badge/Module_Version-0.29-blue)
 ![Symcon Version](https://img.shields.io/badge/Symcon_Version-9.0%2B-blue)
 ![License](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-lightgrey)
 [![Check Style](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml)
@@ -107,6 +107,15 @@ LFC_Rebuild(int $InstanceID);
 $w = LFC_GetEnergyWindow(int $InstanceID, int $fromTs, int $toTs);
 // => ['contractVersion'=>'1.0', 'from'=>.., 'to'=>.., 'kwh'=>.., 'coverage'=>..]
 ```
+
+## License and commercial limit
+
+The module is free for private and non-commercial use (PolyForm Noncommercial 1.0.0). A plant counts as **commercial** with **more than 30 kWp PV power or more than 30 kW inverter power**. The load forecast does not know the plant itself: it reads the size (read-only) from the PV forecast module, otherwise from the EMS. Without either, no check takes place and the module stays unchanged. Exactly 30 counts as private.
+
+- **As soon as the limit is exceeded** a license notice appears at the top of the form; everything keeps running.
+- **After a 30-day trial** the forecast pauses: `LFC_GetForecast`, `LFC_GetSnapshot` and `LFC_GetEnergyWindow` return empty data with `licensed = false`, and the variables show 0. A valid key lifts the pause immediately.
+- **The date the limit was first exceeded** is stored once and never reset, and the NRG-Stack modules compare it with each other (`LFC_GetLicenseSince`).
+- **The license key** is valid for the whole NRG-Stack: enter it once in any module under “About this module”. The check runs offline, no data is sent.
 
 ## Languages
 

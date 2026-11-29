@@ -23,8 +23,8 @@ define('LFC_ARCHIVE_GUID', '{43192F0B-135B-4CE7-A0A7-1475603F3060}');
 // Minor-Bump 1.0→1.1 (20.08.2026, additiv, mit EMS abgestimmt): gültiger
 // Offset-Bereich für GetForecast()/GetEnergyWindow() erweitert 0..2 → 0..4
 // (Horizont 3→5 Tage). Rückgaben für Offset 0-2 unverändert, kein Major-Bruch.
-define('LFC_CONTRACT_FORECAST', '1.4'); // GetForecast / GetSnapshot (1.2: +generated; 1.3: +wpIncluded/kwhBase/kwhWp/base/wp, siehe computeForecast; 1.4: +contractType 'forecast', +kind 'load')
-define('LFC_CONTRACT_ENERGYWINDOW', '1.3'); // GetEnergyWindow (1.2: +wpIncluded/kwhWp; 1.3: +contractType 'forecast', +kind 'load')
+define('LFC_CONTRACT_FORECAST', '1.5'); // GetForecast / GetSnapshot (1.2: +generated; 1.3: +wpIncluded/kwhBase/kwhWp/base/wp, siehe computeForecast; 1.4: +contractType 'forecast', +kind 'load'; 1.5: +licensed, false = Kernfunktion pausiert, Prognose leer)
+define('LFC_CONTRACT_ENERGYWINDOW', '1.4'); // GetEnergyWindow (1.2: +wpIncluded/kwhWp; 1.3: +contractType 'forecast', +kind 'load'; 1.4: +licensed)
 
 // Horizont: gültige Offsets für GetForecast() sind 0..LFC_MAX_OFFSET (0=heute).
 // Deckungsgleich mit PVF_MAX_OFFSET. Grenze kommt vom Auto-Temperaturvorhersage-
@@ -75,8 +75,13 @@ define('LFC_DT_SUN',  2);   // Sonntag / Feiertag
 // Zeitliche Auflösung (Minuten je Slot). 60 = stündlich (robust über
 // AC_GetAggregatedValues), <60 = aus Rohwerten integriert (AC_GetLoggedValues).
 
+// Gemeinsamer Lizenz-Prüfbaustein des NRG-Stack (identische Datei in jedem Modul, Vorlage pflegt das EMS).
+require_once __DIR__ . '/../libs/NRGLicense.php';
+
 class Lastprognose extends IPSModule
 {
+    /** Zwischenspeicher der Lizenzprüfung: [Zeitpunkt, Ergebnis] (60 s, wird in ApplyChanges verworfen). */
+    private $licCache = null;
     // Request-lokaler Cache der Prognosetemperaturen [0=>heute,1=>morgen,2=>übermorgen]
     private $fcTempCache = null;
     /** Erkannte Wallboxen (Opt-in), request-lokal — Erkennung läuft höchstens einmal je Ausführung. */
@@ -130,8 +135,9 @@ class Lastprognose extends IPSModule
     // Ausschluss (Punkt 3) war seit der Einführung fehlerhaft (schloss
     // ALLE Tage aus statt nur die betroffenen) und wurde erst mit dem
     // EMS-Events-Wrapper-Fix zuverlässig — Wortlaut entsprechend geschärft.
-    private const NEWS_VERSION = '0.27 (Build 171)';
+    private const NEWS_VERSION = '0.29 (Build 173)';
     private const NEWS_ITEMS = [
+        '🔑 New: license for commercial use. If the plant (taken from the PV forecast module, otherwise from the EMS) is above 30 kWp PV power or 30 kW inverter power, it counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.',
         '🔤 Form: shorter field labels – the explanation now sits in its own line below the field instead of being cut off in the label (house consumption, presence, location, heating and cooling limit, devices …). Nothing changes in how the fields work.',
         '🏷️ Readable type in the object tree (German console): the module shows its full NRG-Stack name instead of the bare identifier.',
         '📈 New: the heat pump/air conditioning follows the last days. The temperature regression knows only the outdoor temperature; in a cold spell the devices consumed up to twice what it expected (on the live system: about a third too low over the last 7 days), and the forecast, especially at night, stayed far too low. Now the daily kWh of each device is multiplied by a level factor: median of actual/regression over the last 3 days, limited to ×0.7 … ×1.6, the same factor for all forecast days. Without at least 2 usable recent days nothing changes. Backtest on the live system (21 days): error of the daily amount 22 % → 15 %, bias of the last 7 days −32 % → −9 %. The status line shows the factor; the new switch under “Temperature-dependent devices” turns it off. The contract is unchanged (kwhWp and the profiles simply contain the factor).',
@@ -194,6 +200,10 @@ class Lastprognose extends IPSModule
         $this->RegisterAttributeString('SeenNews', '');
         $this->RegisterAttributeBoolean(self::ATTR_REVIEW_HINT_GONE, false);
         $this->RegisterAttributeBoolean('PurposeIntroGone', false);
+        // Lizenz (ab 0.29): Schlüssel (NRG-Stack-weit, andere Module lesen ihn hier nur) und Zeitpunkt des ersten
+        // Überschreitens der Gewerbegrenze (Probezeit; wird nie zurückgesetzt, GetLicenseSince() gibt ihn weiter).
+        $this->RegisterPropertyString('LicenseKey', '');
+        $this->RegisterAttributeInteger('LicenseSince', 0);
 
         // ── Allgemein ───────────────────────────────────────────────
         $this->RegisterPropertyBoolean('LFC_Active',         false);
@@ -395,6 +405,19 @@ class Lastprognose extends IPSModule
         $purpose = $this->PurposeIntro();
         if ($purpose !== null) {
             array_unshift($form['elements'], $purpose);
+        }
+
+        // Lizenzhinweis ganz oben, solange die Gewerbegrenze überschritten ist und noch kein gültiger Schlüssel gilt.
+        $lic = $this->licenseInfo();
+        if (in_array($lic['state'], ['trial', 'paused'], true)) {
+            array_unshift($form['elements'], [
+                'type' => 'ExpansionPanel', 'name' => 'LicenseNotice', 'expanded' => true,
+                'caption' => $lic['state'] === 'paused' ? $this->t('⛔ License required') : $this->t('⚠️ License required for this installation'),
+                'items' => [
+                    ['type' => 'Label', 'name' => 'LicenseNoticeText', 'caption' => $this->licenseNotice($lic)],
+                    ['type' => 'Label', 'caption' => 'Enter the license key at the bottom of this form under “About this module”. The license applies to the whole NRG-Stack: one key is enough for all modules.'],
+                ],
+            ]);
         }
 
         return json_encode($form);
@@ -1043,10 +1066,13 @@ class Lastprognose extends IPSModule
      */
     private function LicenseHint(): array
     {
+        $info = $this->licenseInfo();
         return [
-            'type' => 'ExpansionPanel', 'expanded' => false,
+            'type' => 'ExpansionPanel', 'expanded' => in_array($info['state'], ['trial', 'paused'], true),
             'caption' => '🧡  About this module',
             'items' => [
+                ['type' => 'Label', 'name' => 'LicenseStatusLine', 'caption' => $this->licenseStatusLine($info)],
+                ['type' => 'ValidationTextBox', 'name' => 'LicenseKey', 'caption' => 'License key (commercial use only)'],
                 ['type' => 'Label', 'caption' => 'Born out of genuine enthusiasm for my own installation — and a few evenings of typing. Still: hobby software or not, this is intellectual property and real work went into it.'],
                 ['type' => 'Label', 'caption' => 'License: PolyForm Noncommercial 1.0.0 — free for private and non-commercial use; commercial use needs a separate license from the rights holder.'],
                 ['type' => 'Button', 'caption' => 'View license text', 'onClick' => "echo '" . self::LICENSE_URL . "';", 'link' => true],
@@ -1057,9 +1083,184 @@ class Lastprognose extends IPSModule
         ];
     }
 
+    // ----------------------------------------------------------------
+    //  Lizenz (ab 0.29): Gewerbegrenze PV > 30 kWp ODER Wechselrichter > 30 kW (SUITE.md „Gewerbegrenze …“)
+    // ----------------------------------------------------------------
+
+    /**
+     * Zeitpunkt (Unix) des ersten Überschreitens der Gewerbegrenze, 0 = nie überschritten. Öffentlich, damit
+     * NRGLicense::trialStart() in den anderen DG65-Modulen die Probezeit weiterträgt, wenn nur ein einzelnes Modul
+     * neu installiert wird. Rein lesend.
+     */
+    public function GetLicenseSince(): int
+    {
+        return $this->ReadAttributeInteger('LicenseSince');
+    }
+
+    /**
+     * Größe der Anlage für die Lizenzprüfung: [Summe kWp, AC-Leistung kW]. Die Lastprognose kennt die Anlage nicht
+     * selbst. Sie fragt (nur lesend, hinter function_exists) die PVPrognose-Instanzen (Summe der Generator-kWp und
+     * AC-Angabe), ersatzweise das EMS (EMS_GetPlantInfo, kwp). Ohne beides [0, 0]: keine Prüfung, kein Modul wird
+     * dadurch Pflicht.
+     */
+    private function plantSize(): array
+    {
+        $kwp = 0.0;
+        $ac  = 0.0;
+        $found = false;
+        if (function_exists('PVF_GetGenerators')) {
+            $ids = @IPS_GetInstanceListByModuleID(LFC_PVF_GUID);
+            foreach ((is_array($ids) ? $ids : []) as $id) {
+                try { $r = PVF_GetGenerators((int)$id); } catch (\Throwable $e) { continue; }
+                if (!is_array($r) || !isset($r['totalKwp'])) { continue; }
+                $kwp += max(0.0, (float)$r['totalKwp']);
+                $ac  += max(0.0, (float)($r['acLimitKw'] ?? 0.0));
+                $found = true;
+            }
+        }
+        if (!$found && function_exists('EMS_GetPlantInfo')) {
+            $ems = $this->emsInstance();
+            if ($ems > 0) {
+                try { $r = EMS_GetPlantInfo($ems); } catch (\Throwable $e) { $r = null; }
+                if (is_array($r) && isset($r['kwp']) && is_numeric($r['kwp'])) { $kwp = max(0.0, (float)$r['kwp']); }
+            }
+        }
+        return [$kwp, $ac];
+    }
+
+    /**
+     * Ergebnis der Lizenzprüfung (state free|trial|paused|licensed, daysLeft, licensee, licensed) plus kwp/acKw/error.
+     * Der Schlüssel kommt aus dem eigenen Feld, sonst aus irgendeiner DG65-Instanz (NRGLicense::findKey, nur lesend).
+     * Das Datum des ersten Überschreitens wird beim ersten Mal ins Attribut geschrieben und nie zurückgesetzt; hat ein
+     * anderes Modul schon ein früheres, gilt dieses. 60 s zwischengespeichert. Ein Fehler in der Prüfung stoppt NIE die
+     * Prognose (dann gilt sie als lizenziert).
+     */
+    private function licenseInfo(): array
+    {
+        if (is_array($this->licCache) && (time() - $this->licCache[0]) < 60) { return $this->licCache[1]; }
+        $info = ['state' => 'free', 'daysLeft' => 0, 'licensee' => '', 'reason' => '', 'text' => '', 'licensed' => true];
+        $kwp = 0.0;
+        $acKw = 0.0;
+        try {
+            list($kwp, $acKw) = $this->plantSize();
+            $now = time();
+            $own = $this->ReadAttributeInteger('LicenseSince');
+            $since = $own;
+            // Unter der Grenze nichts nachschlagen: weder andere Instanzen abfragen noch einen Schlüssel suchen.
+            if ($kwp > NRGLicense::LIMIT_KWP || $acKw > NRGLicense::LIMIT_KW) {
+                $since = NRGLicense::trialStart($own);
+                if ($since <= 0) { $since = $now; }
+                if ($since !== $own) { $this->WriteAttributeInteger('LicenseSince', $since); }
+                $key = trim((string)$this->ReadPropertyString('LicenseKey'));
+                if ($key === '') { $key = NRGLicense::findKey(); }
+                $lib = @IPS_GetLibrary(self::LIBRARY_GUID);
+                $version = is_array($lib) ? (string)($lib['Version'] ?? '0') : '0';
+                $date = is_array($lib) ? (int)($lib['Date'] ?? 0) : 0;
+                $info = NRGLicense::evaluate($key, 'Lastprognose', $version, $date, $kwp, $acKw, $now, $since);
+            }
+        } catch (\Throwable $e) {
+            $this->log(LFC_LOG_BASIC, $this->t('License check failed: %s', $e->getMessage()));
+        }
+        $info['kwp'] = $kwp;
+        $info['acKw'] = $acKw;
+        $this->licCache = [time(), $info];
+        return $info;
+    }
+
+    /** True, wenn die Probezeit abgelaufen und kein gültiger Schlüssel da ist: Die Kernfunktion (Prognose) ruht. */
+    private function licensePaused(): bool
+    {
+        return !$this->licenseInfo()['licensed'];
+    }
+
+    /** Leere Prognose mit licensed=false (ehrlich leer statt falsch), Form wie emptyForecast(). */
+    private function pausedForecast(int $ts): array
+    {
+        $fc = $this->emptyForecast($ts);
+        $fc['licensed'] = false;
+        return $fc;
+    }
+
+    /** Zahl mit höchstens einer Nachkommastelle, ohne überflüssige Null (30 statt 30.0). */
+    private function licenseNumber(float $v): string
+    {
+        return rtrim(rtrim(number_format($v, 1, '.', ''), '0'), '.');
+    }
+
+    /** Kontakt für Lizenzen (in den Hinweistexten). */
+    private const LICENSE_CONTACT = 'dietmar@gureth.eu';
+
+    /** Fehlertext eines nicht akzeptierten Schlüssels (aus dem englischen Prüfergebnis), übersetzt. */
+    private function licenseKeyError(array $info): string
+    {
+        if (!preg_match('/; (The licen[cs]e key [^;]*)$/', (string)$info['reason'], $m)) { return ''; }
+        if (preg_match('/covers version (\d+)\.x only/', $m[1], $v)) {
+            return $this->t('The license key covers version %d.x only.', (int)$v[1]);
+        }
+        return $this->t('The license key is invalid.');
+    }
+
+    /** Hinweistext zur Lizenzlage für das Formular und die Statuszeile; '' = nichts zu melden (unter der Grenze). */
+    private function licenseNotice(array $info): string
+    {
+        switch ($info['state']) {
+            case 'trial':
+                $txt = '⚠️ ' . $this->t(
+                    'This system exceeds the private-use limit (PV over 30 kWp or inverter over 30 kW). Commercial use requires a license. Trial: %d days left. Contact: %s',
+                    (int)$info['daysLeft'], self::LICENSE_CONTACT
+                );
+                break;
+            case 'paused':
+                $txt = '⛔ ' . $this->t(
+                    'The trial has ended. Forecasts and planning are paused until a license key is entered. Devices are not switched off and no data is deleted. Contact: %s',
+                    self::LICENSE_CONTACT
+                );
+                break;
+            case 'licensed':
+                $txt = (strpos((string)$info['text'], 'cannot be verified') !== false)
+                    ? '✅ ' . $this->t('License key present but cannot be verified (PHP sodium missing).')
+                    : '✅ ' . ($info['licensee'] !== '' ? $this->t('Licensed to %s.', $info['licensee']) : $this->t('Licensed.'));
+                break;
+            default:
+                return '';
+        }
+        $err = $this->licenseKeyError($info);
+        return $err === '' ? $txt : $txt . ' ' . $err;
+    }
+
+    /** Statuszeile im Lizenz-Panel (immer sichtbar, auch unter der Grenze oder ohne bekannte Anlagengröße). */
+    private function licenseStatusLine(array $info): string
+    {
+        $notice = $this->licenseNotice($info);
+        if ($notice !== '') { return $notice; }
+        return '✅ ' . $this->t('This installation is within the private-use limit (%d kWp / %d kW), no license key is needed.', (int)NRGLicense::LIMIT_KWP, (int)NRGLicense::LIMIT_KW);
+    }
+
+    /**
+     * Pause der Kernfunktion: statt zu rechnen wird überall eine ehrliche Leer-Prognose (licensed=false) abgelegt.
+     * Instanz und Formular bleiben bedienbar, ein Schlüssel hebt die Pause beim nächsten Lauf wieder auf.
+     */
+    private function applyLicensePause(): string
+    {
+        $idents = ['LFC_Today', 'LFC_Tomorrow', 'LFC_DayAfter', 'LFC_Day3', 'LFC_Day4'];
+        $kwhIds = ['LFC_kWhToday', 'LFC_kWhTomorrow', 'LFC_kWhDayAfter', 'LFC_kWhDay3', 'LFC_kWhDay4'];
+        foreach ($idents as $o => $ident) {
+            $this->SetValue($ident, json_encode($this->pausedForecast(strtotime('today +' . $o . ' days'))));
+            $this->SetValue($kwhIds[$o], 0.0);
+        }
+        $msg = $this->licenseNotice($this->licenseInfo());
+        $this->SetValue('LFC_Status', $msg);
+        return $msg;
+    }
+
     public function ApplyChanges()
     {
         parent::ApplyChanges();
+
+        // Lizenz neu bewerten (Schlüssel/Größe können sich geändert haben) und das Datum des ersten Überschreitens
+        // gleich festhalten, nicht erst beim ersten Abruf.
+        $this->licCache = null;
+        $this->licenseInfo();
 
         $active = $this->ReadPropertyBoolean('LFC_Active');
         $hours  = max(1, $this->ReadPropertyInteger('LFC_IntervalHours'));
@@ -1145,6 +1346,7 @@ class Lastprognose extends IPSModule
             $this->SetValue('LFC_Status', $msg);
             return $msg;
         }
+        if ($this->licensePaused()) { return $this->applyLicensePause(); }
 
         try {
             $idents = ['LFC_Today', 'LFC_Tomorrow', 'LFC_DayAfter', 'LFC_Day3', 'LFC_Day4'];
@@ -1256,6 +1458,10 @@ class Lastprognose extends IPSModule
      */
     public function GetForecast(int $offset)
     {
+        // Lizenz-Pause (Probezeit abgelaufen, kein Schlüssel): leer mit licensed=false, ohne zu rechnen.
+        if ($offset >= 0 && $offset <= LFC_MAX_OFFSET && $this->licensePaused()) {
+            return $this->stampContract($this->pausedForecast(strtotime('today +' . $offset . ' days')));
+        }
         $idents   = ['LFC_Today', 'LFC_Tomorrow', 'LFC_DayAfter', 'LFC_Day3', 'LFC_Day4'];
         $wantDate = date('Y-m-d', strtotime('today +' . $offset . ' days'));
         // Nach DATUM suchen, nicht nur im Ident des Offsets: Nach Mitternacht ist
@@ -1283,8 +1489,9 @@ class Lastprognose extends IPSModule
     private function stampContract($fc)
     {
         if (!is_array($fc) || $fc === []) { return $fc; }
+        // licensed (1.5): true, außer die Lizenz-Pause hat die Prognose geleert (dann trägt sie licensed=false selbst).
         return array_merge(
-            ['contractVersion' => LFC_CONTRACT_FORECAST, 'contractType' => 'forecast', 'kind' => 'load'],
+            ['contractVersion' => LFC_CONTRACT_FORECAST, 'contractType' => 'forecast', 'kind' => 'load', 'licensed' => true],
             array_diff_key($fc, ['contractVersion' => 1, 'contractType' => 1, 'kind' => 1])
         );
     }
@@ -1448,8 +1655,10 @@ class Lastprognose extends IPSModule
             'to'   => $toTs,
             'kwh'  => 0.0,
             'coverage' => 0.0,
+            'licensed' => true,
         ];
         if ($toTs <= $fromTs) { return $result; }
+        if ($this->licensePaused()) { $result['licensed'] = false; return $result; }
 
         list($kwh, $coveredSec) = $this->integrateWindow(
             $fromTs, $toTs, $this->slotMinutes(), strtotime('today'),
@@ -1530,6 +1739,7 @@ class Lastprognose extends IPSModule
      */
     public function GetSnapshot(string $date)
     {
+        if ($this->licensePaused()) { return $this->stampContract($this->pausedForecast((int)(strtotime($date) ?: time()))); }
         $snaps = json_decode((string)$this->ReadAttributeString('LFC_Snapshots'), true);
         if (!is_array($snaps) || !isset($snaps[$date])) { return []; }
         return $this->stampContract($snaps[$date]);

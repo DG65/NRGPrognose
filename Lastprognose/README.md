@@ -3,7 +3,7 @@
 # Lastprognose
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Modul Version](https://img.shields.io/badge/Modul_Version-0.28-blue)
+![Modul Version](https://img.shields.io/badge/Modul_Version-0.29-blue)
 ![Symcon Version](https://img.shields.io/badge/Symcon_Version-9.0%2B-blue)
 ![License](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-lightgrey)
 [![Check Style](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml)
@@ -109,6 +109,15 @@ LFC_Rebuild(int $InstanzID);
 $w = LFC_GetEnergyWindow(int $InstanzID, int $fromTs, int $toTs);
 // => ['contractVersion'=>'1.0', 'from'=>.., 'to'=>.., 'kwh'=>.., 'coverage'=>..]
 ```
+
+## Lizenz und Gewerbegrenze
+
+Für die private und nicht-kommerzielle Nutzung ist das Modul frei (PolyForm Noncommercial 1.0.0). Als **gewerblich** gilt eine Anlage mit **mehr als 30 kWp PV-Leistung oder mehr als 30 kW Wechselrichterleistung**. Die Lastprognose kennt die Anlage nicht selbst: Sie liest die Größe (nur lesend) aus dem PV-Prognose-Modul, ersatzweise aus dem EMS. Ohne beides findet keine Prüfung statt, das Modul bleibt unverändert. Genau 30 gilt als privat.
+
+- **Ab dem Überschreiten** erscheint oben im Formular ein Lizenzhinweis, alles läuft weiter.
+- **Nach 30 Tagen Probezeit** pausiert die Prognose: `LFC_GetForecast`, `LFC_GetSnapshot` und `LFC_GetEnergyWindow` liefern leere Daten mit `licensed = false`, die Variablen stehen auf 0. Ein gültiger Schlüssel hebt die Pause sofort auf.
+- **Das Datum des ersten Überschreitens** wird einmal gemerkt und nie zurückgesetzt, und die Module des NRG-Stack gleichen es untereinander ab (`LFC_GetLicenseSince`).
+- **Der Lizenzschlüssel** gilt für den ganzen NRG-Stack: einmal in einem beliebigen Modul unter „Über dieses Modul“ eintragen. Die Prüfung läuft offline, es werden keine Daten gesendet.
 
 ## Sprachen
 

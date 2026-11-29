@@ -3,7 +3,7 @@
 # PV-Prognose
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Modul Version](https://img.shields.io/badge/Modul_Version-0.28-blue)
+![Modul Version](https://img.shields.io/badge/Modul_Version-0.29-blue)
 ![Symcon Version](https://img.shields.io/badge/Symcon_Version-9.0%2B-blue)
 ![License](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-lightgrey)
 [![Check Style](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml)
@@ -140,6 +140,16 @@ Ertragsprognose ein, sondern werden zur **Gesamtfläche** aufsummiert (Anzahl ×
 Statusvariable `PVF_ModuleArea` sowie über `PVF_GetModuleArea()` bereitgestellt. Die Fläche **je
 Generator** liefert `PVF_GetModuleAreas()` als Liste (`name`, `modules`, `lengthMM`, `widthMM`,
 `areaPerModule`, `area`) – gedacht zur Übernahme durch das Modul **InverterHub**.
+
+## Lizenz und Gewerbegrenze
+
+Für die private und nicht-kommerzielle Nutzung ist das Modul frei (PolyForm Noncommercial 1.0.0). Als **gewerblich** gilt eine Anlage mit **mehr als 30 kWp PV-Leistung** (Summe der Generatorzeilen) **oder mehr als 30 kW Wechselrichterleistung** (Feld „AC-Leistung der Anlage“). Genau 30 gilt als privat; Batterie, Wallboxen und Verbrauch zählen nicht.
+
+- **Ab dem Überschreiten** erscheint oben im Formular ein Lizenzhinweis, alles läuft weiter.
+- **Nach 30 Tagen Probezeit** pausiert die Prognose: Alle Abrufe (`PVF_GetForecast`, `PVF_GetSnapshot`, `PVF_GetIntradaySnapshot`, `PVF_GetEnergyWindow`) liefern leere Daten mit `licensed = false`, die Variablen stehen auf 0. Die Instanz bleibt bedienbar und lässt sich jederzeit neu konfigurieren; ein gültiger Schlüssel hebt die Pause sofort auf.
+- **Das Datum des ersten Überschreitens** wird einmal gemerkt und nie zurückgesetzt. Auch eine Neuinstallation eines einzelnen Moduls startet die Probezeit nicht neu, weil die Module des NRG-Stack das Datum untereinander abgleichen (`PVF_GetLicenseSince`).
+- **Der Lizenzschlüssel** gilt für den ganzen NRG-Stack. Du trägst ihn einmal in einem beliebigen Modul unter „Über dieses Modul“ ein; die anderen Module lesen ihn dort nur. Die Prüfung läuft offline (Signatur), es werden keine Daten gesendet.
+- Lizenz erwerben oder Fragen: siehe „Über dieses Modul“ im Formular.
 
 ## Sprachen
 

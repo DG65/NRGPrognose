@@ -3,7 +3,7 @@
 # PV forecast (PVPrognose)
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Module Version](https://img.shields.io/badge/Module_Version-0.28-blue)
+![Module Version](https://img.shields.io/badge/Module_Version-0.29-blue)
 ![Symcon Version](https://img.shields.io/badge/Symcon_Version-9.0%2B-blue)
 ![License](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-lightgrey)
 [![Check Style](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml)
@@ -139,6 +139,16 @@ enter the yield forecast; it is summed to the **total area** (count × length ×
 variable `PVF_ModuleArea` and through `PVF_GetModuleArea()`. The area **per generator** is returned by
 `PVF_GetModuleAreas()` as a list (`name`, `modules`, `lengthMM`, `widthMM`, `areaPerModule`, `area`) – meant
 to be taken over by the **InverterHub** module.
+
+## License and commercial limit
+
+The module is free for private and non-commercial use (PolyForm Noncommercial 1.0.0). A plant counts as **commercial** with **more than 30 kWp PV power** (sum of the generator rows) **or more than 30 kW inverter power** (field “AC power of the plant”). Exactly 30 counts as private; battery, wallboxes and consumption do not count.
+
+- **As soon as the limit is exceeded** a license notice appears at the top of the form; everything keeps running.
+- **After a 30-day trial** the forecast pauses: all calls (`PVF_GetForecast`, `PVF_GetSnapshot`, `PVF_GetIntradaySnapshot`, `PVF_GetEnergyWindow`) return empty data with `licensed = false`, and the variables show 0. The instance stays usable and can be reconfigured at any time; a valid key lifts the pause immediately.
+- **The date the limit was first exceeded** is stored once and never reset. Reinstalling a single module does not restart the trial either, because the NRG-Stack modules compare the date with each other (`PVF_GetLicenseSince`).
+- **The license key** is valid for the whole NRG-Stack. Enter it once in any module under “About this module”; the other modules only read it there. The check runs offline (signature), no data is sent.
+- To buy a license or for questions: see “About this module” in the form.
 
 ## Languages
 
