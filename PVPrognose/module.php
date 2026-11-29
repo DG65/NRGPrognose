@@ -138,8 +138,9 @@ class PVPrognose extends IPSModule
     // „Was ist neu"-Banner — Vergleich läuft gegen den STRING NEWS_VERSION,
     // jede Erhöhung zeigt den Banner erneut, bis bestätigt. Nur bei
     // nutzerrelevanten Änderungsrunden hochziehen, nicht bei jedem Patch.
-    private const NEWS_VERSION = '0.30 (Build 176)';
+    private const NEWS_VERSION = '0.31 (Build 177)';
     private const NEWS_ITEMS = [
+        '🧙 New: setup assistant (Symcon 9.1 or newer). Under “PV generators” a new button leads step by step through the location, the generators (name, power, tilt and direction, also from a program that counts differently, with an optional measured power), further generators and the AC power. At the end the entries are only written into the form; nothing is saved until you press “Apply changes”. With an older Symcon version the form stays as it is.',
         '📊 Fixed: a plant where only some generators have a measured power. The forecast accuracy compared the forecast of the WHOLE plant with the power of only the measured generators, so the forecast looked too high (bias) and the level correction (residuals) could turn the whole forecast down. Now the forecast is compared proportionally (by the kWp of the measured generators) and the line “Accuracy” says so. It is an approximation: it assumes the same yield per kWp for all generators.',
         '🧭 The warning in the azimuth converter is more precise: “That is north” stays for real north, an orientation in between (for example north-west, 138°) now says “close to north”.',
         '🔑 New: license for commercial use. A plant above 30 kWp PV power or 30 kW inverter power (field “AC power of the plant”) counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.',
@@ -218,6 +219,8 @@ class PVPrognose extends IPSModule
         // Überschreitens der Gewerbegrenze (Probezeit; wird nie zurückgesetzt, GetLicenseSince() gibt ihn weiter).
         $this->RegisterPropertyString('LicenseKey', '');
         $this->RegisterAttributeInteger('LicenseSince', 0);
+        // Einrichtungsassistent (ab 0.31): Zwischenspeicher der Eingaben, bis „OK“ sie ins Formular schreibt
+        $this->RegisterAttributeString('PVF_WizardBuffer', '');
 
         $this->RegisterPropertyBoolean('PVF_Active',        false);
         $this->RegisterPropertyInteger('PVF_IntervalHours', 6);
@@ -357,6 +360,17 @@ class PVPrognose extends IPSModule
             }
         }
         unset($el);
+
+        // Einrichtungsassistent (nur ab Symcon 9.1): als erstes Element im Panel „PV-Generatoren“.
+        if ($this->wizardAvailable()) {
+            foreach ($form['elements'] as &$pel) {
+                if (($pel['type'] ?? '') === 'ExpansionPanel' && ($pel['name'] ?? '') === 'PanelGeneratoren') {
+                    array_unshift($pel['items'], $this->setupWizard());
+                    break;
+                }
+            }
+            unset($pel);
+        }
 
         // Verbund-Verbindungen live sichtbar machen (SUITE.md „Formular-Konvention",
         // Statuszeilen): je automatischer Erkennung eine live berechnete Zeile.
@@ -801,11 +815,8 @@ class PVPrognose extends IPSModule
      * Ost = −90°, Süd = ±180°, laut Solcast-Wissensdatenbank). Nur eine Rechenhilfe: Das Ergebnis wird nicht selbst
      * in die Generatorliste geschrieben, der Nutzer trägt es ein. Aufruf aus dem Formular: PVF_ConvertAzimuth($id, …).
      */
-    public function ConvertAzimuth(int $source, float $value): string
+    private function azimuthFromSource(int $source, float $value): float
     {
-        if (!is_finite($value) || abs($value) > 720.0) {
-            return $this->t('⚠️ Please enter an angle between −360° and 360°.');
-        }
         switch ($source) {
             case 1:  $ours = $value - 180.0; break;
             case 2:  $ours = 180.0 - $value; break;
@@ -814,7 +825,15 @@ class PVPrognose extends IPSModule
         // in den Bereich (−180°, 180°] bringen
         $ours = fmod(fmod($ours + 180.0, 360.0) + 360.0, 360.0) - 180.0;
         if ($ours <= -180.0) { $ours = 180.0; }
-        $ours = round($ours, 1);
+        return round($ours, 1);
+    }
+
+    public function ConvertAzimuth(int $source, float $value): string
+    {
+        if (!is_finite($value) || abs($value) > 720.0) {
+            return $this->t('⚠️ Please enter an angle between −360° and 360°.');
+        }
+        $ours = $this->azimuthFromSource($source, $value);
         $shown = (abs($ours - round($ours)) < 0.05) ? (string)(int)round($ours) : (string)$ours;
         $line = $this->t('In this module the value is %s° (%s). Enter this value in the “Azimuth” column of the generator list.', $shown, $this->azimuthDirection($ours));
         if (abs($ours) > 135.0 && $this->ReadPropertyFloat('PVF_Latitude') >= 0.0) {
@@ -824,6 +843,253 @@ class PVPrognose extends IPSModule
                 : $this->t('⚠️ That is close to north. Check whether the system really faces this way.'));
         }
         return $line;
+    }
+
+    // ----------------------------------------------------------------
+    //  Einrichtungsassistent (ab 0.31): PopupButton mit mehreren Seiten, nur ab Symcon 9.1
+    //  Er füllt nur das Formular (UpdateFormField); gespeichert wird erst mit „Änderungen übernehmen“.
+    // ----------------------------------------------------------------
+
+    private const LOCATION_GUID = '{45E97A63-F870-408A-B259-2933F7EABF74}';
+
+    /** Mehrseitige Popups gibt es ab Symcon 9.1; vorher bleibt das gewohnte Formular. */
+    private function wizardAvailable(): bool
+    {
+        return function_exists('IPS_GetKernelVersion') && version_compare((string)@IPS_GetKernelVersion(), '9.1', '>=');
+    }
+
+    /** Breite/Länge der Symcon-Standortinstanz (nur lesend) oder null. */
+    private function symconLocation(): ?array
+    {
+        $ids = function_exists('IPS_GetInstanceListByModuleID') ? @IPS_GetInstanceListByModuleID(self::LOCATION_GUID) : [];
+        if (!is_array($ids) || count($ids) === 0) { return null; }
+        $lat = (float)@IPS_GetProperty((int)$ids[0], 'Latitude');
+        $lon = (float)@IPS_GetProperty((int)$ids[0], 'Longitude');
+        return ($lat != 0.0 || $lon != 0.0) ? [$lat, $lon] : null;
+    }
+
+    private function wizardBuffer(): array
+    {
+        $b = json_decode((string)$this->ReadAttributeString('PVF_WizardBuffer'), true);
+        $b = is_array($b) ? $b : [];
+        return ['lat' => $b['lat'] ?? null, 'lon' => $b['lon'] ?? null, 'rows' => (isset($b['rows']) && is_array($b['rows'])) ? $b['rows'] : []];
+    }
+
+    private function wizardSave(array $b): void
+    {
+        $this->WriteAttributeString('PVF_WizardBuffer', json_encode($b));
+    }
+
+    /** Der Knopf im Formular: beim Öffnen beginnt der Assistent leer. */
+    public function WizardStart(): void
+    {
+        $this->wizardSave(['lat' => null, 'lon' => null, 'rows' => []]);
+    }
+
+    /** Seite „Standort“: '' = in Ordnung, sonst die Fehlermeldung. */
+    public function WizardValidateLocation(float $lat, float $lon): string
+    {
+        if (!is_finite($lat) || !is_finite($lon) || abs($lat) > 90.0 || abs($lon) > 180.0) {
+            return $this->t('⚠️ Please enter valid coordinates (latitude −90 … 90, longitude −180 … 180).');
+        }
+        if (abs($lat - 49.0) < 0.0005 && abs($lon - 9.0) < 0.0005) {
+            return $this->t('⚠️ 49.0 / 9.0 is only the placeholder of the form. Please enter the real coordinates of your system.');
+        }
+        return '';
+    }
+
+    public function WizardSetLocation(float $lat, float $lon): void
+    {
+        $b = $this->wizardBuffer();
+        $b['lat'] = round($lat, 6);
+        $b['lon'] = round($lon, 6);
+        $this->wizardSave($b);
+    }
+
+    /** Seite „Generator“: prüft die Eingaben, bevor sie übernommen werden. */
+    public function WizardValidateGenerator(string $name, float $kwp, float $tilt, int $source, float $azimuth, int $powerVar): string
+    {
+        if (trim($name) === '') { return $this->t('⚠️ Please enter a name for the generator.'); }
+        if (!is_finite($kwp) || $kwp <= 0.0 || $kwp > 1000.0) { return $this->t('⚠️ Please enter the power in kWp (more than 0, at most 1000).'); }
+        if (!is_finite($tilt) || $tilt < 0.0 || $tilt > 90.0) { return $this->t('⚠️ The tilt must be between 0° and 90° (0° = flat, 90° = vertical).'); }
+        if (!is_finite($azimuth) || abs($azimuth) > 360.0) { return $this->t('⚠️ Please enter an angle between −360° and 360°.'); }
+        if ($powerVar > 0) {
+            if (!IPS_VariableExists($powerVar)) { return $this->t('⚠️ The selected power variable does not exist.'); }
+            if (!$this->isLogged($this->archiveID(), $powerVar)) {
+                return $this->t('⚠️ The power variable is not archived. Switch on logging in the Archive for it, or leave the field empty (the forecast works without a measurement, only the self-calibration and the forecast accuracy need it).');
+            }
+            $used = [];
+            foreach ($this->pvGenerators() as $g) { if ($g['powervar'] > 0) { $used[(int)$g['powervar']] = true; } }
+            foreach ($this->wizardBuffer()['rows'] as $r) { if ((int)($r['PowerVar'] ?? 0) > 0) { $used[(int)$r['PowerVar']] = true; } }
+            if (isset($used[$powerVar])) {
+                return $this->t('⚠️ This power variable is already entered for another generator. For an inverter with several orientations enter it for only one generator and leave the field empty for the others.');
+            }
+        }
+        return '';
+    }
+
+    /** Seite „Generator“, „Weiter“: legt den Generator im Zwischenspeicher ab und macht die Felder für den nächsten bereit. */
+    public function WizardAddGenerator(string $name, float $kwp, float $tilt, int $source, float $azimuth, int $powerVar): void
+    {
+        $b = $this->wizardBuffer();
+        $b['rows'][] = [
+            'Name'     => trim($name),
+            'Tilt'     => round($tilt, 1),
+            'Azimuth'  => $this->azimuthFromSource($source, $azimuth),
+            'kWp'      => round($kwp, 3),
+            'PowerVar' => ($powerVar > 0) ? $powerVar : 0,
+        ];
+        $this->wizardSave($b);
+        // Felder für einen weiteren Generator vorbereiten (die Seitenauswahl hängt nicht von ihnen ab)
+        $this->UpdateFormField('WizardName', 'value', $this->t('Generator %d', count($this->pvGenerators()) + count($b['rows']) + 1));
+        $this->UpdateFormField('WizardKwp', 'value', 0);
+        $this->UpdateFormField('WizardPowerVar', 'value', 0);
+        $this->UpdateFormField('WizardNext', 'value', 'ac');
+    }
+
+    /** Seite „Generator“, „Zurück“: nimmt den zuletzt abgelegten Generator wieder heraus. */
+    public function WizardUndoGenerator(): void
+    {
+        $b = $this->wizardBuffer();
+        array_pop($b['rows']);
+        $this->wizardSave($b);
+    }
+
+    /** Zusammenfassung (Formularfelder der letzten Seite). */
+    public function WizardSummaryItems(float $ac): array
+    {
+        $b = $this->wizardBuffer();
+        $items = [['type' => 'Label', 'caption' => $this->t('This is what will be entered into the form:')]];
+        if ($b['lat'] !== null) {
+            $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('Location: %s° / %s°', (string)$b['lat'], (string)$b['lon'])];
+        }
+        foreach ($b['rows'] as $r) {
+            $az = (float)$r['Azimuth'];
+            $line = $this->t('%s: %s kWp, tilt %s°, azimuth %s° (%s)', $r['Name'], $this->licenseNumber((float)$r['kWp']), $this->licenseNumber((float)$r['Tilt']), $this->licenseNumber($az), $this->azimuthDirection($az));
+            if ((int)$r['PowerVar'] > 0) { $line .= ', ' . $this->t('power variable #%d', (int)$r['PowerVar']); }
+            if (abs($az) > 135.0 && $this->ReadPropertyFloat('PVF_Latitude') >= 0.0) { $line .= ' ⚠️'; }
+            $items[] = ['type' => 'Label', 'caption' => '• ' . $line];
+        }
+        if (count($b['rows']) === 0) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('No generator entered.')]; }
+        if ($ac > 0.0) { $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('AC power of the plant: %s kW', $this->licenseNumber($ac))]; }
+        $items[] = ['type' => 'Label', 'caption' => $this->t('With “OK” the entries are written into the form; nothing is saved yet. Then press “Apply changes” and finally “Check plant with PVGIS”.')];
+        return $items;
+    }
+
+    /**
+     * „OK“ auf der Zusammenfassung: schreibt Standort, Generatoren und AC-Leistung in die Felder des Formulars. Die
+     * Generatoren werden an die aktuelle Liste (auch mit noch nicht gespeicherten Änderungen) ANGEHÄNGT, nichts wird entfernt.
+     * Gespeichert wird erst mit „Änderungen übernehmen“.
+     */
+    public function WizardApply(string $currentList, float $ac): string
+    {
+        $b = $this->wizardBuffer();
+        $rows = json_decode($currentList, true);
+        if (is_string($rows)) { $rows = json_decode($rows, true); }   // doppelt codiert
+        if (!is_array($rows)) { $rows = []; }
+        foreach ($b['rows'] as $r) {
+            $rows[] = [
+                'Name' => (string)$r['Name'], 'Tilt' => (float)$r['Tilt'], 'Azimuth' => (float)$r['Azimuth'], 'kWp' => (float)$r['kWp'],
+                'Modules' => 0, 'ModuleLength' => 0, 'ModuleWidth' => 0, 'Factor' => 1.0,
+                'Calibrate' => ((int)$r['PowerVar'] > 0), 'PowerVar' => (int)$r['PowerVar'], 'Invert' => false, 'SolcastId' => '',
+            ];
+        }
+        if (count($b['rows']) > 0) { $this->UpdateFormField('PVGenerators', 'values', json_encode(array_values($rows))); }
+        if ($b['lat'] !== null) {
+            $this->UpdateFormField('PVF_Latitude', 'value', (float)$b['lat']);
+            $this->UpdateFormField('PVF_Longitude', 'value', (float)$b['lon']);
+        }
+        if ($ac > 0.0) { $this->UpdateFormField('PVF_ACLimit', 'value', $ac); }
+        $this->wizardSave(['lat' => null, 'lon' => null, 'rows' => []]);
+        return $this->t('✅ Entered into the form. Please press “Apply changes” to save, then “Check plant with PVGIS”.');
+    }
+
+    /** Der Assistent als PopupButton mit Seiten (nur ab Symcon 9.1 in das Formular eingesetzt). */
+    private function setupWizard(): array
+    {
+        $lat = (float)$this->ReadPropertyFloat('PVF_Latitude');
+        $lon = (float)$this->ReadPropertyFloat('PVF_Longitude');
+        $hint = $this->t('Look the coordinates up on a map service (right-click on your house).');
+        if (abs($lat - 49.0) < 0.0005 && abs($lon - 9.0) < 0.0005) {
+            $loc = $this->symconLocation();
+            if ($loc !== null) { $lat = $loc[0]; $lon = $loc[1]; $hint = $this->t('Taken from the location of your Symcon installation. Please check that it is the location of the system.'); }
+        }
+        $nothing = '// nothing to undo';
+        $pages = [
+            [
+                'name' => 'location',
+                'caption' => 'Location',
+                'items' => [
+                    ['type' => 'Label', 'caption' => 'The weather data are looked up for this place. Please enter the real coordinates of your system.'],
+                    ['type' => 'NumberSpinner', 'name' => 'WizardLat', 'caption' => 'Latitude', 'digits' => 6, 'minimum' => -90, 'maximum' => 90, 'suffix' => ' °', 'value' => $lat],
+                    ['type' => 'NumberSpinner', 'name' => 'WizardLon', 'caption' => 'Longitude', 'digits' => 6, 'minimum' => -180, 'maximum' => 180, 'suffix' => ' °', 'value' => $lon],
+                    ['type' => 'Label', 'name' => 'WizardLocationHint', 'caption' => $hint],
+                ],
+                'validate' => 'return PVF_WizardValidateLocation($id, $WizardLat, $WizardLon);',
+                'onConfirm' => 'PVF_WizardSetLocation($id, $WizardLat, $WizardLon);',
+                'onUndo' => $nothing,
+            ],
+            [
+                'name' => 'generator',
+                'caption' => 'Generator',
+                'items' => [
+                    ['type' => 'Label', 'caption' => 'One generator is one roof area (or MPP tracker) with the same tilt and direction.'],
+                    ['type' => 'ValidationTextBox', 'name' => 'WizardName', 'caption' => 'Name', 'value' => $this->t('Generator %d', count($this->pvGenerators()) + 1)],
+                    ['type' => 'NumberSpinner', 'name' => 'WizardKwp', 'caption' => 'Power', 'digits' => 2, 'minimum' => 0, 'maximum' => 1000, 'suffix' => ' kWp', 'value' => 0],
+                    ['type' => 'NumberSpinner', 'name' => 'WizardTilt', 'caption' => 'Tilt', 'digits' => 0, 'minimum' => 0, 'maximum' => 90, 'suffix' => ' °', 'value' => 30],
+                    ['type' => 'Label', 'name' => 'WizardTiltHint', 'caption' => '0° = flat, 90° = vertical. A typical roof has 20° to 45°.'],
+                    ['type' => 'Select', 'name' => 'WizardAzSource', 'caption' => 'How is the direction counted?', 'width' => '460px', 'value' => 0, 'options' => [
+                        ['caption' => 'Like this module: south 0°, east −90°, west +90°', 'value' => 0],
+                        ['caption' => 'Compass: north 0°, east 90°, south 180°', 'value' => 1],
+                        ['caption' => 'Solcast: north 0°, west 90°, south 180°', 'value' => 2],
+                    ]],
+                    ['type' => 'NumberSpinner', 'name' => 'WizardAzValue', 'caption' => 'Direction', 'digits' => 1, 'minimum' => -360, 'maximum' => 360, 'suffix' => ' °', 'value' => 0],
+                    ['type' => 'Label', 'name' => 'WizardAzValueHint', 'caption' => 'It is converted into the convention of this module, the summary shows the result.'],
+                    ['type' => 'SelectVariable', 'name' => 'WizardPowerVar', 'caption' => 'Measured power (optional)'],
+                    ['type' => 'Label', 'name' => 'WizardPowerVarHint', 'caption' => 'Archived power of the inverter in W or kW. Only needed for the self-calibration and the forecast accuracy. For an inverter with several orientations select it for only one generator.'],
+                ],
+                'validate' => 'return PVF_WizardValidateGenerator($id, $WizardName, $WizardKwp, $WizardTilt, $WizardAzSource, $WizardAzValue, $WizardPowerVar);',
+                'onConfirm' => 'PVF_WizardAddGenerator($id, $WizardName, $WizardKwp, $WizardTilt, $WizardAzSource, $WizardAzValue, $WizardPowerVar);',
+                'onUndo' => 'PVF_WizardUndoGenerator($id);',
+                'nextPage' => 'more',
+            ],
+            [
+                'name' => 'more',
+                'caption' => 'Another generator?',
+                'items' => [
+                    ['type' => 'Label', 'caption' => 'Does your plant have more roof areas or MPP trackers with a different direction or tilt?'],
+                    ['type' => 'RadioButtonGroup', 'name' => 'WizardNext', 'caption' => 'More generators', 'value' => 'ac', 'options' => [
+                        ['caption' => 'No, continue', 'value' => 'ac'],
+                        ['caption' => 'Yes, add another generator', 'value' => 'generator'],
+                    ]],
+                ],
+                'nextPage' => 'return $WizardNext;',
+            ],
+            [
+                'name' => 'ac',
+                'caption' => 'AC power',
+                'items' => [
+                    ['type' => 'Label', 'caption' => 'Optional: if the DC power of the generators is clearly higher than the AC power of the inverters (for example 2.1 MWp on 1.8 MW), enter the AC power. The forecast then stays at or below it. 0 = no limit.'],
+                    ['type' => 'NumberSpinner', 'name' => 'WizardAC', 'caption' => 'AC power of the plant', 'digits' => 1, 'minimum' => 0, 'maximum' => 1000000, 'suffix' => ' kW', 'value' => (float)$this->ReadPropertyFloat('PVF_ACLimit')],
+                ],
+                'nextPage' => 'summary',
+            ],
+            [
+                'name' => 'summary',
+                'caption' => 'Summary',
+                'items' => 'return PVF_WizardSummaryItems($id, $WizardAC);',
+                'onConfirm' => 'echo PVF_WizardApply($id, json_encode($PVGenerators), $WizardAC);',
+                'nextPage' => -1,
+            ],
+        ];
+        return [
+            'type' => 'PopupButton',
+            'name' => 'SetupWizardButton',
+            'caption' => 'Setup assistant: add generators',
+            'width' => '460px',
+            'onClick' => 'PVF_WizardStart($id);',
+            'popup' => ['caption' => 'Setup assistant', 'closeCaption' => 'Cancel', 'pages' => $pages],
+        ];
     }
 
     /**

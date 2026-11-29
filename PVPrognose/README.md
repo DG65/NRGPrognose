@@ -3,7 +3,7 @@
 # PV-Prognose
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Modul Version](https://img.shields.io/badge/Modul_Version-0.30-blue)
+![Modul Version](https://img.shields.io/badge/Modul_Version-0.31-blue)
 ![Symcon Version](https://img.shields.io/badge/Symcon_Version-9.0%2B-blue)
 ![License](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-lightgrey)
 [![Check Style](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml)
@@ -150,6 +150,18 @@ Für die private und nicht-kommerzielle Nutzung ist das Modul frei (PolyForm Non
 - **Das Datum des ersten Überschreitens** wird einmal gemerkt und nie zurückgesetzt. Auch eine Neuinstallation eines einzelnen Moduls startet die Probezeit nicht neu, weil die Module des NRG-Stack das Datum untereinander abgleichen (`PVF_GetLicenseSince`).
 - **Der Lizenzschlüssel** gilt für den ganzen NRG-Stack. Du trägst ihn einmal in einem beliebigen Modul unter „Über dieses Modul“ ein; die anderen Module lesen ihn dort nur. Die Prüfung läuft offline (Signatur), es werden keine Daten gesendet.
 - Lizenz erwerben oder Fragen: siehe „Über dieses Modul“ im Formular.
+
+## Einrichtungsassistent (ab Symcon 9.1)
+
+Unter „PV-Generatoren“ im Formular öffnet der Knopf „Einrichtungsassistent: Generatoren“ einen Assistenten mit mehreren Seiten:
+
+1. **Standort:** Breite und Länge. Steht im Formular noch der Platzhalter 49,0 / 9,0, schlägt der Assistent den Standort deiner Symcon-Installation vor (nur lesend).
+2. **Generator:** Name, Leistung (kWp), Neigung und Richtung. Die Richtung gibst du so ein, wie dein Programm sie zählt (wie in diesem Modul, Kompass wie in Home Assistant oder Solcast); der Assistent rechnet sie um. Optional wählst du die archivierte Leistungsvariable des Wechselrichters. Eine Variable, die schon bei einem anderen Generator eingetragen ist oder nicht archiviert wird, lehnt der Assistent ab.
+3. **Weiterer Generator?** Dann beginnt Seite 2 von vorn. „Zurück“ nimmt den zuletzt eingegebenen Generator wieder heraus.
+4. **AC-Leistung** (optional).
+5. **Zusammenfassung** mit der umgerechneten Richtung und einer Warnung bei Nordausrichtung.
+
+Mit „OK“ werden die Angaben **nur in die Felder des Formulars geschrieben**: Die Generatoren werden an die Liste angehängt (nichts wird entfernt), Standort und AC-Leistung gehen in ihre Felder. Gespeichert wird erst mit „Änderungen übernehmen“, danach prüft „Anlage mit PVGIS prüfen“ das Ergebnis. Bricht man ab, bleibt alles unverändert. Mit Symcon vor 9.1 erscheint der Assistent nicht, das Formular bleibt wie bisher.
 
 ## Sprachen
 

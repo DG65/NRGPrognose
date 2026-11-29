@@ -3,7 +3,7 @@
 # PV forecast (PVPrognose)
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Module Version](https://img.shields.io/badge/Module_Version-0.30-blue)
+![Module Version](https://img.shields.io/badge/Module_Version-0.31-blue)
 ![Symcon Version](https://img.shields.io/badge/Symcon_Version-9.0%2B-blue)
 ![License](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-lightgrey)
 [![Check Style](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/NRGPrognose/actions/workflows/check-style.yml)
@@ -149,6 +149,18 @@ The module is free for private and non-commercial use (PolyForm Noncommercial 1.
 - **The date the limit was first exceeded** is stored once and never reset. Reinstalling a single module does not restart the trial either, because the NRG-Stack modules compare the date with each other (`PVF_GetLicenseSince`).
 - **The license key** is valid for the whole NRG-Stack. Enter it once in any module under “About this module”; the other modules only read it there. The check runs offline (signature), no data is sent.
 - To buy a license or for questions: see “About this module” in the form.
+
+## Setup assistant (Symcon 9.1 or newer)
+
+Under “PV generators” in the form, the button “Setup assistant: add generators” opens an assistant with several pages:
+
+1. **Location:** latitude and longitude. If the form still shows the placeholder 49.0 / 9.0, the assistant suggests the location of your Symcon installation (read only).
+2. **Generator:** name, power (kWp), tilt and direction. Enter the direction the way your program counts it (like this module, compass as in Home Assistant, or Solcast); the assistant converts it. Optionally select the archived power variable of the inverter. A variable that is already entered for another generator or is not archived is rejected.
+3. **Another generator?** Then page 2 starts again. “Back” removes the generator entered last.
+4. **AC power** (optional).
+5. **Summary** with the converted direction and a warning for a north orientation.
+
+With “OK” the entries are **only written into the fields of the form**: the generators are appended to the list (nothing is removed), location and AC power go into their fields. Nothing is saved until you press “Apply changes”; then “Check plant with PVGIS” checks the result. If you cancel, everything stays unchanged. With Symcon older than 9.1 the assistant does not appear and the form stays as before.
 
 ## Languages
 
