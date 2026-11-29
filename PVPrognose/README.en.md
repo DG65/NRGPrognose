@@ -155,12 +155,12 @@ The module is free for private and non-commercial use (PolyForm Noncommercial 1.
 Under “PV generators” in the form, the button “Setup assistant: add generators” opens an assistant with several pages:
 
 1. **Location:** latitude and longitude. If the form still shows the placeholder 49.0 / 9.0, the assistant suggests the location of your Symcon installation (read only).
-2. **Generator:** name, power (kWp), tilt and direction. Enter the direction the way your program counts it (like this module, compass as in Home Assistant, or Solcast); the assistant converts it. Optionally select the archived power variable of the inverter. A variable that is already entered for another generator or is not archived is rejected.
+2. **Generator:** name, **number of modules and power of one module in Wp** (from the data sheet or label; the assistant calculates the kWp of the generator itself, there is no module database), tilt and direction. Module length and width are optional (data sheet, only for the module area). Enter the direction the way your program counts it (like this module, compass as in Home Assistant, or Solcast); the assistant converts it. Optionally select the archived power variable of the inverter. A variable that is already entered for another generator or is not archived is rejected.
 3. **Another generator?** Then page 2 starts again. “Back” removes the generator entered last.
 4. **AC (inverter) power** (optional).
 5. **Summary** with the converted direction and a warning for a north orientation.
 
-With “OK” the generators are **appended to the saved list and saved at once** (nothing is removed); location and AC (inverter) power are saved as well. The module first backs up the previous list; the button “Restore last generator list” (shown as soon as a backup exists) brings it back. If the list would not grow, the assistant changes nothing. Afterwards **close the configuration form without saving and open it again**, otherwise it shows the old state; then “Check plant with PVGIS” checks the result. If you cancel, everything stays unchanged. With Symcon older than 9.1 the assistant does not appear and the form stays as before.
+With “OK” the entries are **only written into the fields of the form** (nothing is stored in the properties): location and AC (inverter) power go into their fields. The generators go into the list **if it is still empty** (first setup). If the list already has entries, the assistant leaves it untouched and shows the new generators as text that you add yourself with “+”. Nothing is saved until you press “Apply changes”; then “Check plant with PVGIS” checks the result. If you cancel, everything stays unchanged.
 
 ## Languages
 
