@@ -160,7 +160,7 @@ Under “PV generators” in the form, the button “Setup assistant: add genera
 4. **AC power** (optional).
 5. **Summary** with the converted direction and a warning for a north orientation.
 
-With “OK” the entries are **only written into the fields of the form**: the generators are appended to the list (nothing is removed), location and AC power go into their fields. Nothing is saved until you press “Apply changes”; then “Check plant with PVGIS” checks the result. If you cancel, everything stays unchanged. With Symcon older than 9.1 the assistant does not appear and the form stays as before.
+With “OK” the generators are **appended to the saved list and saved at once** (nothing is removed); location and AC power are saved as well. The module first backs up the previous list; the button “Restore last generator list” (shown as soon as a backup exists) brings it back. If the list would not grow, the assistant changes nothing. Afterwards **close the configuration form without saving and open it again**, otherwise it shows the old state; then “Check plant with PVGIS” checks the result. If you cancel, everything stays unchanged. With Symcon older than 9.1 the assistant does not appear and the form stays as before.
 
 ## Languages
 

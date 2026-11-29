@@ -161,7 +161,7 @@ Unter „PV-Generatoren“ im Formular öffnet der Knopf „Einrichtungsassisten
 4. **AC-Leistung** (optional).
 5. **Zusammenfassung** mit der umgerechneten Richtung und einer Warnung bei Nordausrichtung.
 
-Mit „OK“ werden die Angaben **nur in die Felder des Formulars geschrieben**: Die Generatoren werden an die Liste angehängt (nichts wird entfernt), Standort und AC-Leistung gehen in ihre Felder. Gespeichert wird erst mit „Änderungen übernehmen“, danach prüft „Anlage mit PVGIS prüfen“ das Ergebnis. Bricht man ab, bleibt alles unverändert. Mit Symcon vor 9.1 erscheint der Assistent nicht, das Formular bleibt wie bisher.
+Mit „OK“ werden die Generatoren **an die gespeicherte Liste angehängt und sofort gespeichert** (nichts wird entfernt), Standort und AC-Leistung werden mitgespeichert. Vorher sichert das Modul die bisherige Liste; der Knopf „Letzte Generatorliste wiederherstellen“ (er erscheint, sobald es eine Sicherung gibt) holt sie zurück. Wird die Liste dadurch nicht länger, ändert der Assistent nichts. Danach das Konfigurationsformular **ohne Speichern schließen und neu öffnen**, sonst zeigt es den alten Stand; dann prüft „Anlage mit PVGIS prüfen“ das Ergebnis. Bricht man ab, bleibt alles unverändert. Mit Symcon vor 9.1 erscheint der Assistent nicht, das Formular bleibt wie bisher.
 
 ## Sprachen
 
