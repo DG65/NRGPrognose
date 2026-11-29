@@ -852,10 +852,20 @@ class PVPrognose extends IPSModule
 
     private const LOCATION_GUID = '{45E97A63-F870-408A-B259-2933F7EABF74}';
 
+    /**
+     * Der Assistent ist ABGESCHALTET (Build 180, 30.11.2026): Sein „OK“ schrieb die Generatorliste per UpdateFormField ins
+     * Formular, und auf Dietmars System war danach die ganze Liste leer gespeichert. Erst wieder einschalten, wenn der Weg
+     * zur Liste am Gerät mit einer Testinstanz bestätigt ist (protected = Testnaht des Prüfstands).
+     */
+    protected function wizardEnabled(): bool
+    {
+        return false;
+    }
+
     /** Mehrseitige Popups gibt es ab Symcon 9.1; vorher bleibt das gewohnte Formular. */
     private function wizardAvailable(): bool
     {
-        return function_exists('IPS_GetKernelVersion') && version_compare((string)@IPS_GetKernelVersion(), '9.1', '>=');
+        return $this->wizardEnabled() && function_exists('IPS_GetKernelVersion') && version_compare((string)@IPS_GetKernelVersion(), '9.1', '>=');
     }
 
     /** Breite/Länge der Symcon-Standortinstanz (nur lesend) oder null. */
