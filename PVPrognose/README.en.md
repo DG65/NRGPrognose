@@ -160,7 +160,7 @@ Under “PV generators” in the form, the button “Setup assistant: add genera
 4. **inverter power (AC)** (optional).
 5. **Summary** with the converted direction and a warning for a north orientation.
 
-With “OK” the entries are **only written into the fields of the form** (nothing is stored in the properties): location and inverter power (AC) go into their fields. The generators go into the list **if it is still empty** (first setup). If the list already has entries, the assistant leaves it untouched and shows the new generators as text that you add yourself with “+”. Nothing is saved until you press “Apply changes”; then “Check plant with PVGIS” checks the result. If you cancel, everything stays unchanged.
+With “OK” **location and inverter power are written into their fields of the form** (nothing is stored in the properties). The assistant **does not write the generators into the list** (the console does not accept a list filled from outside, verified on a device); it shows them with all values in the order of the list columns, and you add them with “+” under the generator list. Nothing is saved until you press “Apply changes”; then “Check plant with PVGIS” checks the result. If you cancel, everything stays unchanged.
 
 ## Languages
 

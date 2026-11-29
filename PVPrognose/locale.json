@@ -404,11 +404,7 @@
       "Location of the system": "Standort der Anlage",
       "Location entered.": "Standort eingetragen.",
       "Inverter power (AC) entered.": "Wechselrichterleistung (AC) eingetragen.",
-      "%d generator(s) entered into the list.": "%d Generator(en) in die Liste eingetragen.",
-      "⚠️ The generator list already has entries, so it was not changed. Please add these generators yourself with “+” under the list:": "⚠️ Die Generatorliste hat schon Einträge und wurde deshalb nicht geändert. Bitte trage diese Generatoren selbst mit „+“ unter der Liste ein:",
       "Nothing is saved yet: please press “Apply changes”, then “Check plant with PVGIS”.": "Gespeichert ist noch nichts: bitte „Änderungen übernehmen“ drücken, danach „Anlage mit PVGIS prüfen“.",
-      "The generator list already has entries, so with “OK” only location and inverter power are entered into the form. The generators above are shown again afterwards, add them yourself with “+” under the list.": "Die Generatorliste hat schon Einträge, deshalb werden mit „OK“ nur Standort und Wechselrichterleistung ins Formular eingetragen. Die Generatoren oben werden danach noch einmal angezeigt, trage sie selbst mit „+“ unter der Liste ein.",
-      "With “OK” the entries are written into the form; nothing is saved yet. Then press “Apply changes” and finally “Check plant with PVGIS”.": "Mit „OK“ werden die Angaben ins Formular geschrieben, gespeichert ist noch nichts. Danach „Änderungen übernehmen“ und zuletzt „Anlage mit PVGIS prüfen“ drücken.",
       "⚠️ Please enter the number of modules (at least 1).": "⚠️ Bitte die Anzahl der Module eintragen (mindestens 1).",
       "⚠️ Please enter the power of ONE module in Wp (from the data sheet or the label, for example 400).": "⚠️ Bitte die Leistung EINES Moduls in Wp eintragen (aus Datenblatt oder Typenschild, zum Beispiel 400).",
       "⚠️ The power of the generator would be more than 1000 kWp. Please check the number and the power of the modules.": "⚠️ Die Leistung des Generators wäre über 1000 kWp. Bitte prüfe Anzahl und Leistung der Module.",
@@ -422,7 +418,21 @@
       "Module width (optional)": "Modulbreite (optional)",
       "Length and width from the data sheet. Only used for the total module area (for example for the InverterHub), leave 0 if unknown. The forecast does not need them.": "Länge und Breite aus dem Datenblatt. Sie dienen nur der Gesamt-Modulfläche (zum Beispiel für den InverterHub), 0 lassen, wenn unbekannt. Die Prognose braucht sie nicht.",
       "Cancel": "Abbrechen",
-      "🧙 New: setup assistant (Symcon 9.1 or newer). Under “PV generators” a new button leads step by step through the location, the generators (name, number and power of the modules, tilt and direction, also from a program that counts differently, with an optional measured power and module size), further generators and the inverter power. With “OK” the entries are only written into the form; nothing is saved until you press “Apply changes”. The generators are entered into the list only if it is still empty; if it already has entries, the assistant leaves it untouched and shows the new generators as text to add yourself. With an older Symcon version the form stays as it is.": "🧙 Neu: Einrichtungsassistent (ab Symcon 9.1). Unter „PV-Generatoren“ führt ein neuer Knopf Schritt für Schritt durch den Standort, die Generatoren (Name, Anzahl und Leistung der Module, Neigung und Richtung, auch aus einem Programm mit anderer Zählweise, mit optionaler gemessener Leistung und Modulgröße), weitere Generatoren und die Wechselrichterleistung. Mit „OK“ werden die Angaben nur ins Formular geschrieben; gespeichert wird erst, wenn du „Änderungen übernehmen“ drückst. Die Generatoren kommen nur in die Liste, wenn sie noch leer ist; hat sie schon Einträge, lässt der Assistent sie unangetastet und zeigt die neuen Generatoren als Text zum Selbst-Eintragen. Mit einer älteren Symcon-Version bleibt das Formular, wie es ist."
+      "Please add the generators yourself with “+” under the generator list, with these values:": "Bitte trage die Generatoren selbst mit „+“ unter der Generatorliste ein, mit diesen Werten:",
+      "Total: %s kWp.": "Zusammen: %s kWp.",
+      "Name: %s": "Name: %s",
+      "Tilt: %s°": "Neigung: %s°",
+      "Azimuth: %s°": "Azimut: %s°",
+      "kWp: %s": "kWp: %s",
+      "Modules: %d": "Module: %d",
+      "Module length: %d mm": "Modul-Länge: %d mm",
+      "Module width: %d mm": "Modul-Breite: %d mm",
+      "Power (W, archived): variable #%d": "Leistung (W, archiviert): Variable #%d",
+      "Calibrate: %s": "Kalibrieren: %s",
+      "on": "an",
+      "off": "aus",
+      "With “OK” location and inverter power are written into the form. The generators are shown afterwards with all values: add them yourself with “+” under the generator list. Nothing is saved until you press “Apply changes”.": "Mit „OK“ werden Standort und Wechselrichterleistung ins Formular geschrieben. Die Generatoren werden danach mit allen Werten angezeigt: trage sie selbst mit „+“ unter der Generatorliste ein. Gespeichert wird erst mit „Änderungen übernehmen“.",
+      "🧙 New: setup assistant (Symcon 9.1 or newer). Under “PV generators” a new button leads step by step through the location, the generators (name, number and power of the modules, tilt and direction, also from a program that counts differently, with an optional measured power and module size), further generators and the inverter power. With “OK” location and inverter power are written into the form; nothing is saved until you press “Apply changes”. The generators are shown with all their values, ready to add with “+” under the generator list (the console does not accept a list filled from outside). With an older Symcon version the form stays as it is.": "🧙 Neu: Einrichtungsassistent (ab Symcon 9.1). Unter „PV-Generatoren“ führt ein neuer Knopf Schritt für Schritt durch den Standort, die Generatoren (Name, Anzahl und Leistung der Module, Neigung und Richtung, auch aus einem Programm mit anderer Zählweise, mit optionaler gemessener Leistung und Modulgröße), weitere Generatoren und die Wechselrichterleistung. Mit „OK“ werden Standort und Wechselrichterleistung ins Formular geschrieben; gespeichert wird erst, wenn du „Änderungen übernehmen“ drückst. Die Generatoren zeigt der Assistent mit allen Werten an, zum Eintragen mit „+“ unter der Generatorliste (die Console nimmt eine von außen gefüllte Liste nicht an). Mit einer älteren Symcon-Version bleibt das Formular, wie es ist."
     }
   }
 }
