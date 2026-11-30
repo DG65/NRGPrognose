@@ -1625,8 +1625,8 @@ class PVPrognose extends IPSModule
         return '';
     }
 
-    /** Zusammenfassung (Formularfelder der letzten Seite). $ac < 0: der Wert aus dem Zwischenspeicher (so ruft es der Assistent auf). */
-    public function WizardSummaryItems(float $ac = -1.0): array
+    /** Zusammenfassung (Formularfelder der letzten Seite). $ac < 0 (der Assistent übergibt -1): der Wert aus dem Zwischenspeicher. */
+    public function WizardSummaryItems(float $ac): array
     {
         $b = $this->wizardBuffer();
         if ($ac < 0.0) { $ac = (float)($b['ac'] ?? 0.0); }
@@ -1672,7 +1672,7 @@ class PVPrognose extends IPSModule
      * zurück). Wird die Liste dadurch nicht länger, passiert nichts. Ein bereits offenes Konfigurationsformular zeigt danach noch
      * den alten Stand: es muss OHNE Speichern geschlossen und neu geöffnet werden.
      */
-    public function WizardApply(float $ac = -1.0): string
+    public function WizardApply(float $ac): string
     {
         $b = $this->wizardBuffer();
         if ($ac < 0.0) { $ac = (float)($b['ac'] ?? 0.0); }   // der Assistent ruft ohne Wert auf: er steht im Zwischenspeicher
@@ -1867,8 +1867,10 @@ class PVPrognose extends IPSModule
             [
                 'name' => 'summary',
                 'caption' => 'Summary',
-                'items' => 'return PVF_WizardSummaryItems($id);',
-                'onConfirm' => 'echo PVF_WizardApply($id);',
+                // -1 = „Wert aus dem Zwischenspeicher“. Der Wert steht ausdrücklich im Aufruf: die von Symcon erzeugten PVF_-Funktionen kennen keine optionalen
+                // Parameter (alle sind Pflicht; am Gerät: „Too few arguments to function PVF_WizardApply(), 1 passed … exactly 2 expected“).
+                'items' => 'return PVF_WizardSummaryItems($id, -1);',
+                'onConfirm' => 'echo PVF_WizardApply($id, -1);',
                 'nextPage' => -1,
             ],
         ];
