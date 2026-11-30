@@ -163,6 +163,40 @@ Unter „PV-Generatoren“ im Formular öffnet der Knopf „Einrichtungsassisten
 
 Mit „OK“ werden die Generatoren **an die gespeicherte Liste angehängt und sofort gespeichert** (nichts wird entfernt), Standort und Wechselrichterleistung werden mitgespeichert. Vorher sichert das Modul die bisherige Liste; der Knopf „Letzte Generatorliste wiederherstellen“ (er erscheint, sobald es eine Sicherung gibt) holt sie zurück. Wird die Liste dadurch nicht länger, ändert der Assistent nichts. Danach das Konfigurationsformular **ohne Speichern schließen und neu öffnen**, sonst zeigt es den alten Stand; dann prüft „Anlage mit PVGIS prüfen“ das Ergebnis. Bricht man ab, bleibt alles unverändert.
 
+## Registersuche im Einrichtungsassistenten
+
+Im Einrichtungsassistenten (ab Symcon 9.1) gibt es nach dem Standort die optionale Seite **„Register“**. Sie sucht deine Anlage in einem **öffentlichen Register** und belegt die Seiten danach vor. Du wählst das **Land** (vorgeschlagen wird es aus dem Standort) und gibst die Leistung der Anlage in kWp an, auf Wunsch das Jahr der Inbetriebnahme. Lässt du die Felder leer, wird die Seite übersprungen.
+
+| | Deutschland | Schweiz |
+|---|---|---|
+| Register | Marktstammdatenregister der Bundesnetzagentur | Elektrizitätsproduktionsanlagen des Bundesamts für Energie (BFE) |
+| Eingabe | Postleitzahl, Leistung; auf Wunsch Modulzahl und Jahr | Leistung; auf Wunsch Jahr (der Standort kommt von der ersten Seite) |
+| Gesendet wird | Postleitzahl und Leistung an `marktstammdatenregister.de` | Koordinaten des Standorts und Leistung an `api3.geo.admin.ch` |
+| Liefert | Leistung, Modulzahl, Nettonennleistung (Wechselrichter), Inbetriebnahme, **Klasse** von Ausrichtung und Neigung; Speicher desselben Betreibers | Leistung, Inbetriebnahme, **je Teilfläche** Neigung und Ausrichtung als genaue Werte; keine Modulzahl, keine Speicher |
+| Datenschutz | private Anlagen anonymisiert (keine Anschrift, kein Name) | die Adresse steht im Register, wird aber nicht übernommen |
+
+- **Gesendet** wird nur beim Klick auf „Weiter“ mit ausgefüllten Feldern; die Seite sagt vorher, was gesendet wird. Es wird nichts protokolliert.
+- **Vorbelegung:** Der Assistent schlägt Modulzahl, Leistung je Modul (kWp geteilt durch Modulzahl), Neigung und Ausrichtung vor (Deutschland: Mitte der Klasse; Schweiz: erste Teilfläche) und die Wechselrichterleistung (Nettonennleistung). **Bitte alles an deinem Dach und am Datenblatt prüfen.** Hat die Anlage in der Schweiz mehrere Dachflächen, legst du für jede einen eigenen Generator an.
+- **Anderes Land (zum Beispiel Österreich):** Es gibt dort kein vergleichbares öffentliches Einzelanlagenregister; der Assistent läuft von Hand. PVGIS und Open-Meteo decken diese Länder trotzdem ab.
+- **Ausfall:** Die Register haben für diesen Zweck keine offiziellen Schnittstellen; der Assistent nutzt die Schnittstellen ihrer Weboberflächen. Sie können sich ändern oder ausfallen. Dann steht eine Hinweiszeile auf der Generatorseite, und du trägst die Werte wie bisher selbst ein.
+- **Mehrere Standorte:** Jede Instanz hat ihren eigenen Assistenten und ihre eigene Suche. Zwei Anlagen an zwei Standorten legst du als zwei Instanzen an.
+
+### Registerdaten für andere Module: `PVF_GetRegisterInfo($id)`
+
+Nach dem „OK“ des Assistenten merkt sich das Modul die Registerangaben der gewählten Anlage (nicht die Nummern des Registers, nicht die Adresse, nicht die Postleitzahl). Andere Module lesen sie mit `PVF_GetRegisterInfo($id)` (rein lesend, Vertrag `PVF_CONTRACT_REGISTER` 1.0):
+
+`{contractVersion, available, source ('mastr'|'bfe'), country ('DE'|'CH'), fetched, kwp, commissioning ('Y-m-d' oder ''), feedIn ('full'|'surplus'|''), year, modules, netKw, azimuthClass, azimuth, tiltClass, tilt, areas, storage [{kwh, kw, year, sameLocation}]}`
+
+Ohne Übernahme ist `available` = false und die Felder sind leer. `0`/`null` heißt „unbekannt“. **`feedIn`** (nur Deutschland) ist `full` bei Volleinspeisung, `surplus` bei Teileinspeisung mit Eigenverbrauch, sonst leer; es wird **nur für Anlagen ab Inbetriebnahme 2012** geliefert, weil im Register bei älteren Anlagen meist die Altbestands-Voreinstellung „Volleinspeisung“ steht (Stichprobe: vor 2009 bei 64 von 66 Anlagen, ab 2012 bei 9 von 67). Die Angaben stammen aus dem Register, nicht von der Anlage: Sie können fehlen, veraltet oder gerundet sein; in Deutschland sind Ausrichtung und Neigung nur Klassen. Der Speicher gilt als „am selben Standort“ (`sameLocation`), wenn das Register ihn demselben Standort zuordnet; sonst gehört er nur demselben Anlagenbetreiber.
+
+## Rückblick-Test („Modell gegen Messung“)
+
+Der Knopf „Rückblick-Test: Modell gegen Messung“ unter der Generatorliste rechnet die **letzten 30 Tage** mit dem historischen Wetter von Open-Meteo mit deinen gespeicherten Generatoren nach und vergleicht das Ergebnis mit der **archivierten Leistung**. Verglichen wird je Leistungsvariable: eine Variable, die bei mehreren Zeilen eingetragen ist, misst deren Summe und wird mit der Summe der Zeilen verglichen. Der Bericht nennt je Gruppe die Tage, Modell und Messung in kWh, das Verhältnis Messung/Modell, den Median der Tage und die Abweichung in Prozent (✅ bis 10 %, ℹ️ bis 30 %, ⚠️ darüber), bei 10 bis 30 % einen Wert für die Spalte „Korrektur“, und die Summe samt Anteil der Anlage (kWp) mit Messung. Tage mit abgeregelter Erzeugung (Sondereffekt) und Tage an der Wechselrichtergrenze zählen nicht. Es werden höchstens 12 Generatorzeilen verglichen, weil jede Zeile eine Wetterabfrage braucht.
+
+Er läuft **nur auf Knopfdruck**; dabei gehen Standort, Neigung und Azimut an Open-Meteo (open-meteo.com). Er ändert nichts und lernt nichts. Das Modell nutzt die von Open-Meteo berechnete Einstrahlung, nicht deine Sensoren; einzelne Tage können abweichen, entscheidend ist die Summe. Große Abweichungen (⚠️) kommen meist von der Ausrichtung (Azimut: 0° = Süd), der kWp-Angabe, der Einheit der Messvariable (W oder kW) oder einer Messung, die andere Generatoren mit erfasst.
+
+**Eingabegrenzen:** Eine Generatorzeile nimmt bis zu 20000 kWp und 100000 Module an.
+
 ## Sprachen
 
 Das Modul ist zweisprachig (Deutsch/Englisch): Formular, Statusmeldungen, Hinweise und die Namen neu angelegter Variablen folgen der Symcon-Sprache. Die Quelltexte sind englisch, die deutsche Fassung steht in `locale.json`. Bereits vorhandene Variablen behalten ihren Namen.

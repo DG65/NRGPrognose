@@ -391,7 +391,7 @@
                                 "type": "NumberSpinner",
                                 "digits": 2,
                                 "minimum": 0,
-                                "maximum": 1000
+                                "maximum": 20000
                             }
                         },
                         {
@@ -402,7 +402,7 @@
                             "edit": {
                                 "type": "NumberSpinner",
                                 "minimum": 0,
-                                "maximum": 10000
+                                "maximum": 100000
                             }
                         },
                         {
@@ -573,6 +573,22 @@
                             "caption": "Check plant with PVGIS",
                             "width": "460px",
                             "onClick": "echo PVF_CheckPlant($id);"
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "name": "BacktestInfo",
+                    "caption": "Back-test: recalculates the last 30 days with the historical weather of Open-Meteo and compares the result with your measured power per generator (needs the archived power variables). Only when you press the button: location, tilt and azimuth are sent to Open-Meteo (open-meteo.com). Nothing is changed or learned. Save the generators with “Apply” first."
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "Button",
+                            "caption": "Back-test: model against measurement",
+                            "width": "460px",
+                            "onClick": "echo PVF_Backtest($id);"
                         }
                     ]
                 },

@@ -227,7 +227,6 @@
       "ℹ️ Load forecast": "ℹ️ Lastprognose",
       "ℹ️ Load forecast — part of the NRG-Stack forecast suite, version %s (build %s)": "ℹ️ Lastprognose — Teil der NRG-Stack Prognose-Suite, Version %s (Build %s)",
       "ℹ️ Manual deduction list also active — if it contains the same wallboxes, they are subtracted twice": "ℹ️ Manuelle Abzugsliste zusätzlich aktiv — enthält sie dieselben Wallboxen, werden sie doppelt abgezogen",
-      "ℹ️ Reset to default. Click “Apply” below to save.": "ℹ️ Auf Standard gesetzt. Zum Speichern unten „Übernehmen“ klicken.",
       "ℹ️ Temperature forecast: no OpenWeatherData instance found – %s.": "ℹ️ Temperaturvorhersage: keine OpenWeatherData-Instanz gefunden – %s.",
       "ℹ️ Unit: no power variable selected yet – the unit (W/kW) is detected automatically per variable as soon as one is selected.": "ℹ️ Einheit: noch keine Leistungsvariable gewählt – die Einheit (W/kW) wird je Variable automatisch erkannt, sobald eine gewählt ist.",
       "ℹ️ Wallboxes: automatic detection off (default). The hubs report %d wallbox entries – switch it on if the house consumption includes the charging power.": "ℹ️ Wallboxen: automatische Erkennung aus (Standard). Die Hubs melden %d Wallbox-Einträge – einschalten, wenn der Hausverbrauch die Ladeleistung enthält.",
@@ -335,7 +334,9 @@
       "The license key belongs to a different Symcon license.": "Der Lizenzschlüssel gehört zu einer anderen Symcon-Lizenz.",
       "Heat pump, wallbox … (power, unit as above) are subtracted slot by slot. IMPORTANT: these variables must be archived — otherwise they cannot be subtracted (a note appears in the status). Only positive values are subtracted; negative values count as 0.": "Wärmepumpe, Wallbox … (Leistung, Einheit wie oben) werden slotweise abgezogen. WICHTIG: Diese Variablen müssen archiviert sein — sonst können sie nicht abgezogen werden (Hinweis erscheint im Status). Abgezogen werden nur positive Werte; negative Werte zählen als 0.",
       "Deduction variable #%d: %d negative value(s) per slot counted as 0": "Abzugsvariable #%d: %d negative(r) Wert(e) je Slot als 0 gewertet",
-      "🔌 Fixed: deduction list. Only positive values are subtracted from the house consumption now; a negative value (reversed sign, feed-in, noise around 0) used to ADD load and made the learned base load too high. Negative values count as 0.": "🔌 Korrigiert: Abzugsliste. Von der Hausverbrauchsvariable werden jetzt nur positive Werte abgezogen; ein negativer Wert (umgekehrtes Vorzeichen, Einspeisung, Rauschen um 0) addierte bisher Last und ließ die gelernte Grundlast zu hoch werden. Negative Werte zählen als 0."
+      "🔌 Fixed: deduction list. Only positive values are subtracted from the house consumption now; a negative value (reversed sign, feed-in, noise around 0) used to ADD load and made the learned base load too high. Negative values count as 0.": "🔌 Korrigiert: Abzugsliste. Von der Hausverbrauchsvariable werden jetzt nur positive Werte abgezogen; ein negativer Wert (umgekehrtes Vorzeichen, Einspeisung, Rauschen um 0) addierte bisher Last und ließ die gelernte Grundlast zu hoch werden. Negative Werte zählen als 0.",
+      "Use default layout (ignore table)": "Standardaufbau (Tabelle ignorieren)",
+      "ℹ️ Default layout selected. Click “Apply” below to save, then reopen the form.": "ℹ️ Standardaufbau gewählt. Unten auf „Übernehmen“ klicken und das Formular danach neu öffnen."
     }
   }
 }

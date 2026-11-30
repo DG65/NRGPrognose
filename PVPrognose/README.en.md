@@ -162,6 +162,40 @@ Under “PV generators” in the form, the button “Setup assistant: add genera
 
 With “OK” the generators are **appended to the saved list and saved at once** (nothing is removed); location and inverter power are saved as well. The module first backs up the previous list; the button “Restore last generator list” (shown as soon as a backup exists) brings it back. If the list would not grow, the assistant changes nothing. Afterwards **close the configuration form without saving and open it again**, otherwise it shows the old state; then “Check plant with PVGIS” checks the result. If you cancel, everything stays unchanged.
 
+## Register lookup in the setup assistant
+
+The setup assistant (from Symcon 9.1) has an optional page **“Register”** after the location. It looks up your plant in a **public register** and prefills the following pages. You choose the **country** (proposed from the location) and enter the power of the plant in kWp and, if you like, the year of commissioning. Leave the fields empty to skip the page.
+
+| | Germany | Switzerland |
+|---|---|---|
+| Register | Marktstammdatenregister of the Bundesnetzagentur | Electricity production plants of the Federal Office of Energy (BFE) |
+| Input | postcode, power; optionally number of modules and year | power; optionally year (the location comes from the first page) |
+| Sent | postcode and power to `marktstammdatenregister.de` | coordinates of the location and power to `api3.geo.admin.ch` |
+| Provides | power, number of modules, net nominal power (inverter), commissioning, **class** of direction and tilt; storages of the same operator | power, commissioning, tilt and direction **per roof area** as exact values; no number of modules, no storages |
+| Privacy | private plants anonymized (no address, no name) | the address is in the register but is not taken over |
+
+- **Sent** only on “Next” with filled fields; the page says beforehand what is sent. Nothing is logged.
+- **Prefill:** the assistant proposes number of modules, power of one module (kWp divided by number of modules), tilt and direction (Germany: middle of the class; Switzerland: first roof area) and the inverter power (net nominal power). **Please check everything on your roof and on the data sheet.** If a plant in Switzerland has several roof areas, add one generator for each.
+- **Other countries (for example Austria):** there is no comparable public register of single plants; the assistant works by hand. PVGIS and Open-Meteo still cover these countries.
+- **Outage:** the registers have no official interface for this purpose; the assistant uses the interfaces of their web pages. They can change or be unavailable. Then a note appears on the generator page and you enter the values by hand as before.
+- **Several locations:** every instance has its own assistant and its own lookup. Two plants at two locations are two instances.
+
+### Register data for other modules: `PVF_GetRegisterInfo($id)`
+
+After “OK” in the assistant the module remembers the register data of the chosen plant (not the register numbers, not the address, not the postcode). Other modules read them with `PVF_GetRegisterInfo($id)` (read-only, contract `PVF_CONTRACT_REGISTER` 1.0):
+
+`{contractVersion, available, source ('mastr'|'bfe'), country ('DE'|'CH'), fetched, kwp, commissioning ('Y-m-d' or ''), feedIn ('full'|'surplus'|''), year, modules, netKw, azimuthClass, azimuth, tiltClass, tilt, areas, storage [{kwh, kw, year, sameLocation}]}`
+
+Without a taken-over entry `available` is false and the fields are empty. `0`/`null` means “unknown”. **`feedIn`** (Germany only) is `full` for full feed-in, `surplus` for partial feed-in with self-consumption, otherwise empty; it is delivered **only for plants commissioned in 2012 or later**, because for older plants the register usually holds the legacy default “full feed-in” (sample: before 2009 for 64 of 66 plants, from 2012 for 9 of 67). The data come from the register, not from the plant: they can be missing, outdated or rounded; in Germany direction and tilt are only classes. A storage counts as “at the same location” (`sameLocation`) if the register assigns it to the same location; otherwise it only belongs to the same operator.
+
+## Back-test (“model against measurement”)
+
+The button “Back-test: model against measurement” under the generator list recalculates the **last 30 days** with the historical weather of Open-Meteo using your saved generators and compares the result with the **archived power**. It compares per power variable: a variable that is entered for several rows measures their sum and is compared with the sum of the rows. The report gives per group the days, model and measurement in kWh, the ratio measurement/model, the median of the days and the deviation in percent (✅ up to 10 %, ℹ️ up to 30 %, ⚠️ above), for 10 to 30 % a value for the column “Correction”, and the total with the share of the plant (kWp) that has a measurement. Days with curtailed generation (special effect) and days at the inverter limit are left out. At most 12 generator rows are compared because every row needs a weather request.
+
+It runs **only when you press the button**; location, tilt and azimuth are sent to Open-Meteo (open-meteo.com). It changes nothing and learns nothing. The model uses the irradiance calculated by Open-Meteo, not your sensors; single days can deviate, the sum is what counts. Large deviations (⚠️) usually come from the orientation (azimuth: 0° = south), the kWp value, the unit of the measured variable (W or kW) or a measurement that also covers other generators.
+
+**Input limits:** a generator row accepts up to 20000 kWp and 100000 modules.
+
 ## Languages
 
 The module is bilingual (German/English): form, status messages, notices and the names of newly created

@@ -315,6 +315,7 @@ class Lastprognose extends IPSModule
         $this->RegisterTimer('LFC_RebuildTimer', 0, 'LFC_Rebuild($_IPS[\'TARGET\']);');
         // Tageswechsel: gespeicherte Tage um Mitternacht verschieben (siehe RollDay()).
         $this->RegisterPropertyString('FormLayout', '[]');
+        $this->RegisterPropertyBoolean('FormLayoutDefault', false);
         $this->RegisterTimer('LFC_DayRollTimer', 0, 'LFC_RollDay($_IPS[\'TARGET\']);');
     }
 
@@ -437,7 +438,8 @@ class Lastprognose extends IPSModule
      */
     private function formLayout(array $keys): array
     {
-        $saved = json_decode((string)$this->ReadPropertyString('FormLayout'), true);
+        // „Standardaufbau verwenden“ (Knopf „Auf Standard zurücksetzen“) hat Vorrang vor der Tabelle
+        $saved = $this->ReadPropertyBoolean('FormLayoutDefault') ? [] : json_decode((string)$this->ReadPropertyString('FormLayout'), true);
         $by = [];
         foreach (is_array($saved) ? $saved : [] as $row) {
             if (is_array($row) && isset($row['Key'])) {
@@ -504,6 +506,7 @@ class Lastprognose extends IPSModule
             'items' => array_merge($hiddenLine, [
                 ['type' => 'Label', 'caption' => 'Here you set which sections are expanded when the form opens and in which order they appear. Symcon does not remember expanding and collapsing by itself, so the setting here applies every time the form opens. It takes effect after “Apply” the next time the form is opened.'],
                 ['type' => 'Label', 'caption' => 'No tick means “Default”: as the module intends it (e.g. “General” expanded). If you choose “Collapsed”, you will not see anything new there right away either. The position is a number; with equal numbers the default order is kept. “Hidden” removes a section from the display without losing anything: its settings are kept and keep working (meant for sections you rarely need). To show it again, remove the tick under “Hidden” or click “Reset to default”. If several ticks are set, “Hidden” beats “Collapsed” beats “Expanded”. The sections at the top (purpose, news, documentation) and at the bottom (feedback, about this module) stay where they are and cannot be hidden.'],
+                ['type' => 'CheckBox', 'name' => 'FormLayoutDefault', 'caption' => 'Use default layout (ignore table)'],
                 [
                     'type' => 'List', 'name' => 'FormLayout', 'caption' => 'Sections', 'rowCount' => count($rows), 'add' => false, 'delete' => false,
                     'loadValuesFromConfiguration' => false,
@@ -522,19 +525,15 @@ class Lastprognose extends IPSModule
         ];
     }
 
-    /** Setzt Aufklapp-Zustand und Reihenfolge der Fachpanels im offenen Formular auf den Standard (gilt nach „Übernehmen“). */
+    /**
+     * „Auf Standard zurücksetzen“: setzt nur das einfache Feld „Standardaufbau verwenden“ im offenen Formular
+     * (UpdateFormField auf ein CheckBox-Feld, der bewährte Weg). Die Tabelle wird bewusst NICHT von außen gefüllt;
+     * gilt nach „Übernehmen“, die Tabelle zeigt dann beim nächsten Öffnen den Standard.
+     */
     public function ResetFormLayout(): string
     {
-        $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true);
-        $free = $this->takeFachPanels($form['elements']);
-        $rows = [];
-        $i = 0;
-        foreach (array_keys(self::FACH_PANELS) as $k) {
-            $name = trim((string)preg_replace('/\s*\(.*$/u', '', $this->t((string)($free[$k]['caption'] ?? $k))));
-            $rows[] = ['Key' => $k, 'Panel' => $name, 'Opened' => false, 'Closed' => false, 'Hidden' => false, 'Pos' => ++$i];
-        }
-        $this->UpdateFormField('FormLayout', 'values', json_encode($rows, JSON_UNESCAPED_UNICODE));
-        return $this->t('ℹ️ Reset to default. Click “Apply” below to save.');
+        $this->UpdateFormField('FormLayoutDefault', 'value', true);
+        return $this->t('ℹ️ Default layout selected. Click “Apply” below to save, then reopen the form.');
     }
 
     /**

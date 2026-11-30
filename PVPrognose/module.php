@@ -43,6 +43,7 @@ define('PVF_CONTRACT_ENERGYWINDOW', '1.3'); // GetEnergyWindow (1.2: +contractTy
 define('PVF_CONTRACT_TEMPERATURE', '1.0'); // GetTemperatureForecast (Außentemperatur-Tagesmittel, z. B. für die Lastprognose)
 // Neu 13.09.2026 (EMS' netzdienlicher Baustein B1, Mittagsspitze): strukturierte
 // Prognosegüte-Kennzahlen statt der bisherigen reinen Textausgabe in PVF_Accuracy.
+define('PVF_CONTRACT_REGISTER', '1.0'); // GetRegisterInfo (Registerdaten der Anlage: Inbetriebnahme, Leistung, Module, Ausrichtung/Neigung, Speicher; Dietmar 30.11.2026)
 define('PVF_CONTRACT_ACCURACY', '1.3'); // GetAccuracy (1.1: +curveShape/slotLevelDays/slotLevelLegacyDays; 1.2: +factorBasis/levelCorrectionApplied; 1.3: +measuredShare)
 
 // Horizont: gültige Offsets für GetForecast() sind 0..PVF_MAX_OFFSET (0=heute).
@@ -138,8 +139,11 @@ class PVPrognose extends IPSModule
     // „Was ist neu"-Banner — Vergleich läuft gegen den STRING NEWS_VERSION,
     // jede Erhöhung zeigt den Banner erneut, bis bestätigt. Nur bei
     // nutzerrelevanten Änderungsrunden hochziehen, nicht bei jedem Patch.
-    private const NEWS_VERSION = '0.31 (Build 188)';
+    private const NEWS_VERSION = '0.31 (Build 190)';
     private const NEWS_ITEMS = [
+        '📈 New: back-test. Under the generator list the button “Back-test: model against measurement” recalculates the last 30 days with the historical weather of Open-Meteo and compares the result per power variable with your archived measurement: model and measured kWh, ratio, deviation in percent and, for deviations of 10 to 30 %, a value for the column “Correction”. Days with curtailed generation and days at the inverter limit are left out. Only on a button press (location, tilt and azimuth go to Open-Meteo); nothing is changed or learned.',
+        '🔎 New: register lookup in the setup assistant. A new optional page “Register” looks up your plant in a public register and prefills number and power of the modules, direction, tilt and inverter power. Germany: Marktstammdatenregister of the Bundesnetzagentur (postcode and power; direction and tilt are classes, please check them); Switzerland: register of the Federal Office of Energy (the location of the first page and the power; tilt and direction per roof area). It also finds storages of the same operator in Germany. The data you take over are kept for other modules: the new function PVF_GetRegisterInfo gives them commissioning date, power, number of modules, direction, tilt and storages (kWh, kW). Only on “Next” with filled fields; leave the fields empty to skip. The registers are not official interfaces for this purpose and may be unavailable; the assistant works without them.',
+        '📏 Large plants: a generator row now accepts up to 20000 kWp and 100000 modules (before 1000 kWp and 10000 modules). The limit was only an input check against typing errors.',
         '🧙 New: setup assistant (Symcon 9.1 or newer). Under “PV generators” a new button leads step by step through the location, the generators (name, number and power of the modules, tilt and direction, also from a program that counts differently, with an optional measured power and module size), further generators and the inverter power. With “OK” the generators are appended to the saved generator list and everything is saved at once; nothing is removed. The previous list is kept as a backup, and the button “Restore last generator list” brings it back. Afterwards close the form without saving and open it again. With an older Symcon version the form stays as it is.',
         '📊 Fixed: a plant where only some generators have a measured power. The forecast accuracy compared the forecast of the WHOLE plant with the power of only the measured generators, so the forecast looked too high (bias) and the level correction (residuals) could turn the whole forecast down. Now the forecast is compared proportionally (by the kWp of the measured generators) and the line “Accuracy” says so. It is an approximation: it assumes the same yield per kWp for all generators.',
         '🧭 The warning in the azimuth converter is more precise: “That is north” stays for real north, an orientation in between (for example north-west, 138°) now says “close to north”.',
@@ -221,6 +225,7 @@ class PVPrognose extends IPSModule
         $this->RegisterAttributeInteger('LicenseSince', 0);
         // Einrichtungsassistent (ab 0.31): Zwischenspeicher der Eingaben, bis „OK“ sie ins Formular schreibt
         $this->RegisterAttributeString('PVF_WizardBuffer', '');
+        $this->RegisterAttributeString('PVF_RegisterInfo', '');
         // Sicherung der Generatorliste vor jedem Schreiben durch den Assistenten (und vor „Wiederherstellen“): {ts, list}
         $this->RegisterAttributeString('PVF_GeneratorsBackup', '');
 
@@ -311,6 +316,7 @@ class PVPrognose extends IPSModule
         // leer — asynchron, damit kein rekursiver ApplyChanges()-Aufruf
         // innerhalb des laufenden ApplyChanges() nötig ist.
         $this->RegisterPropertyString('FormLayout', '[]');
+        $this->RegisterPropertyBoolean('FormLayoutDefault', false);
         $this->RegisterAttributeString('PVF_SolcastSecret', '');
         $this->RegisterTimer('PVF_ClearSolcastKeyTimer', 0, 'PVF_ClearSolcastKey($_IPS[\'TARGET\']);');
 
@@ -468,7 +474,8 @@ class PVPrognose extends IPSModule
      */
     private function formLayout(array $keys): array
     {
-        $saved = json_decode((string)$this->ReadPropertyString('FormLayout'), true);
+        // „Standardaufbau verwenden“ (Knopf „Auf Standard zurücksetzen“) hat Vorrang vor der Tabelle
+        $saved = $this->ReadPropertyBoolean('FormLayoutDefault') ? [] : json_decode((string)$this->ReadPropertyString('FormLayout'), true);
         $by = [];
         foreach (is_array($saved) ? $saved : [] as $row) {
             if (is_array($row) && isset($row['Key'])) {
@@ -535,6 +542,7 @@ class PVPrognose extends IPSModule
             'items' => array_merge($hiddenLine, [
                 ['type' => 'Label', 'caption' => 'Here you set which sections are expanded when the form opens and in which order they appear. Symcon does not remember expanding and collapsing by itself, so the setting here applies every time the form opens. It takes effect after “Apply” the next time the form is opened.'],
                 ['type' => 'Label', 'caption' => 'No tick means “Default”: as the module intends it (e.g. “General” expanded). If you choose “Collapsed”, you will not see anything new there right away either. The position is a number; with equal numbers the default order is kept. “Hidden” removes a section from the display without losing anything: its settings are kept and keep working (meant for sections you rarely need). To show it again, remove the tick under “Hidden” or click “Reset to default”. If several ticks are set, “Hidden” beats “Collapsed” beats “Expanded”. The sections at the top (purpose, news, documentation) and at the bottom (feedback, about this module) stay where they are and cannot be hidden.'],
+                ['type' => 'CheckBox', 'name' => 'FormLayoutDefault', 'caption' => 'Use default layout (ignore table)'],
                 [
                     'type' => 'List', 'name' => 'FormLayout', 'caption' => 'Sections', 'rowCount' => count($rows), 'add' => false, 'delete' => false,
                     'loadValuesFromConfiguration' => false,
@@ -553,19 +561,15 @@ class PVPrognose extends IPSModule
         ];
     }
 
-    /** Setzt Aufklapp-Zustand und Reihenfolge der Fachpanels im offenen Formular auf den Standard (gilt nach „Übernehmen“). */
+    /**
+     * „Auf Standard zurücksetzen“: setzt nur das einfache Feld „Standardaufbau verwenden“ im offenen Formular
+     * (UpdateFormField auf ein CheckBox-Feld, der bewährte Weg). Die Tabelle wird bewusst NICHT von außen gefüllt;
+     * gilt nach „Übernehmen“, die Tabelle zeigt dann beim nächsten Öffnen den Standard.
+     */
     public function ResetFormLayout(): string
     {
-        $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true);
-        $free = $this->takeFachPanels($form['elements']);
-        $rows = [];
-        $i = 0;
-        foreach (array_keys(self::FACH_PANELS) as $k) {
-            $name = trim((string)preg_replace('/\s*\(.*$/u', '', $this->t((string)($free[$k]['caption'] ?? $k))));
-            $rows[] = ['Key' => $k, 'Panel' => $name, 'Opened' => false, 'Closed' => false, 'Hidden' => false, 'Pos' => ++$i];
-        }
-        $this->UpdateFormField('FormLayout', 'values', json_encode($rows, JSON_UNESCAPED_UNICODE));
-        return $this->t('ℹ️ Reset to default. Click “Apply” below to save.');
+        $this->UpdateFormField('FormLayoutDefault', 'value', true);
+        return $this->t('ℹ️ Default layout selected. Click “Apply” below to save, then reopen the form.');
     }
 
     /**
@@ -924,7 +928,8 @@ class PVPrognose extends IPSModule
     {
         $b = json_decode((string)$this->ReadAttributeString('PVF_WizardBuffer'), true);
         $b = is_array($b) ? $b : [];
-        return ['lat' => $b['lat'] ?? null, 'lon' => $b['lon'] ?? null, 'rows' => (isset($b['rows']) && is_array($b['rows'])) ? $b['rows'] : []];
+        return ['lat' => $b['lat'] ?? null, 'lon' => $b['lon'] ?? null, 'rows' => (isset($b['rows']) && is_array($b['rows'])) ? $b['rows'] : [],
+            'reg' => (isset($b['reg']) && is_array($b['reg'])) ? $b['reg'] : ['status' => 'none', 'cands' => [], 'chosen' => null]];
     }
 
     private function wizardSave(array $b): void
@@ -935,7 +940,7 @@ class PVPrognose extends IPSModule
     /** Der Knopf im Formular: beim Öffnen beginnt der Assistent leer. */
     public function WizardStart(): void
     {
-        $this->wizardSave(['lat' => null, 'lon' => null, 'rows' => []]);
+        $this->wizardSave(['lat' => null, 'lon' => null, 'rows' => [], 'reg' => ['status' => 'none', 'cands' => [], 'chosen' => null]]);
     }
 
     /** Seite „Standort“ (Wert des Kartenfelds als JSON): '' = in Ordnung, sonst die Fehlermeldung. */
@@ -980,9 +985,9 @@ class PVPrognose extends IPSModule
     public function WizardValidateGenerator(string $name, float $modules, float $wp, float $length, float $width, float $tilt, int $source, float $azimuth, int $powerVar): string
     {
         if (trim($name) === '') { return $this->t('⚠️ Please enter a name for the generator.'); }
-        if (!is_finite($modules) || $modules < 1.0 || $modules > 10000.0) { return $this->t('⚠️ Please enter the number of modules (at least 1).'); }
+        if (!is_finite($modules) || $modules < 1.0 || $modules > 100000.0) { return $this->t('⚠️ Please enter the number of modules (at least 1).'); }
         if (!is_finite($wp) || $wp < 10.0 || $wp > 1000.0) { return $this->t('⚠️ Please enter the power of ONE module in Wp (from the data sheet or the label, for example 400).'); }
-        if ($modules * $wp / 1000.0 > 1000.0) { return $this->t('⚠️ The power of the generator would be more than 1000 kWp. Please check the number and the power of the modules.'); }
+        if ($modules * $wp / 1000.0 > 20000.0) { return $this->t('⚠️ The power of the generator would be more than 20000 kWp. Please check the number and the power of the modules.'); }
         // Länge und Breite sind optional: 0 = nicht angegeben, sonst in mm (Datenblatt)
         if (!is_finite($length) || !is_finite($width) || $length < 0.0 || $width < 0.0 || $length > 3000.0 || $width > 3000.0) {
             return $this->t('⚠️ The module length and width are optional (leave 0 if unknown), otherwise in mm between 300 and 3000.');
@@ -1035,6 +1040,422 @@ class PVPrognose extends IPSModule
         array_pop($b['rows']);
         $this->wizardSave($b);
     }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Etappe B: Anlage im Marktstammdatenregister suchen (Dietmar 30.11.2026, „Ja, fang mit Etappe B an“).
+    // Inoffizielle JSON-Schnittstelle der Weboberfläche des Registers (Bundesnetzagentur), ohne Schlüssel. Private Anlagen
+    // sind anonymisiert: es gibt Leistung, Modulzahl, Nettonennleistung und die KLASSE von Ausrichtung und Neigung, aber keine
+    // Anschrift. Nur auf ausdrücklichen Wunsch (Seite „Register“ im Assistenten, „Weiter“ mit ausgefüllten Feldern):
+    // gesendet werden nur Postleitzahl und Leistung. Nichts davon wird protokolliert oder gespeichert (nur im Zwischenspeicher
+    // des Assistenten, der beim Öffnen und mit „OK“ geleert wird).
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private const MASTR_URL = 'https://www.marktstammdatenregister.de/MaStR/Einheit/EinheitJson/GetErweiterteOeffentlicheEinheitStromerzeugung';
+
+    /** Zahl für den Filter des Registers: Punkt als Dezimaltrenner, keine unnötigen Nullen. */
+    private function mastrNum(float $x): string
+    {
+        $t = rtrim(rtrim(number_format($x, 3, '.', ''), '0'), '.');
+        return $t === '' ? '0' : $t;
+    }
+
+    /**
+     * Testnaht des Prüfstands (Netzwerk). Liefert die Zeilen („Data“) der Photovoltaikeinheiten der Postleitzahl mit
+     * Bruttoleistung zwischen $lo und $hi (kWp, ausschließlich), oder null, wenn das Register nicht antwortet.
+     * Die Postleitzahl wird bewusst nicht protokolliert.
+     */
+    protected function mastrQuery(string $plz, float $lo, float $hi): ?array
+    {
+        $filter = "Postleitzahl~eq~'" . $plz . "'~and~Energieträger~eq~'2495'~and~Bruttoleistung der Einheit~gt~" . $this->mastrNum($lo)
+            . '~and~Bruttoleistung der Einheit~lt~' . $this->mastrNum($hi);
+        $url = self::MASTR_URL . '?' . http_build_query(['sort' => '', 'page' => 1, 'pageSize' => 200, 'group' => '', 'filter' => $filter]);
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 25);
+        curl_setopt($ch, CURLOPT_USERAGENT, 'Symcon PVForecast');
+        $body = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($body === false || $code >= 400) { return null; }
+        $j = json_decode((string)$body, true);
+        if (!is_array($j) || !empty($j['Error']) || !isset($j['Data']) || !is_array($j['Data'])) { return null; }
+        return $j['Data'];
+    }
+
+    /**
+     * Testnaht des Prüfstands (Netzwerk): Stromspeicher (Energieträger 2496) desselben Anlagenbetreibers (Nummer ABR…,
+     * keine Namen). Null, wenn das Register nicht antwortet.
+     */
+    protected function mastrQueryStorage(string $operator): ?array
+    {
+        $filter = "MaStR-Nr. des Anlagenbetreibers~eq~'" . $operator . "'~and~Energieträger~eq~'2496'";
+        $url = self::MASTR_URL . '?' . http_build_query(['sort' => '', 'page' => 1, 'pageSize' => 50, 'group' => '', 'filter' => $filter]);
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 25);
+        curl_setopt($ch, CURLOPT_USERAGENT, 'Symcon PVForecast');
+        $body = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($body === false || $code >= 400) { return null; }
+        $j = json_decode((string)$body, true);
+        if (!is_array($j) || !empty($j['Error']) || !isset($j['Data']) || !is_array($j['Data'])) { return null; }
+        return $j['Data'];
+    }
+
+    /** Speicher des Anlagenbetreibers der gewählten Anlage, die am selben Standort zuerst: [{kwh, kw, year, sameLocation}], höchstens 3. */
+    private function registerStorage(array $entry): array
+    {
+        if (($entry['operator'] ?? '') === '') { return []; }
+        $rows = $this->mastrQueryStorage($entry['operator']);
+        $out = [];
+        foreach ($rows ?? [] as $r) {
+            if (!is_array($r) || stripos((string)($r['BetriebsStatusName'] ?? 'In Betrieb'), 'In Betrieb') === false) { continue; }
+            $e = $this->registerEntry($r);
+            $kwh = (float)($r['NutzbareSpeicherkapazitaet'] ?? 0);
+            if ($kwh <= 0.0 && $e['kwp'] <= 0.0) { continue; }
+            $out[] = ['kwh' => $kwh, 'kw' => $e['net'] > 0.0 ? $e['net'] : $e['kwp'], 'year' => $e['year'],
+                'sameLocation' => ($entry['location'] ?? '') !== '' && $e['location'] === $entry['location']];
+        }
+        usort($out, function ($a, $b) { return [$b['sameLocation'], -$b['year']] <=> [$a['sameLocation'], -$a['year']]; });
+        return array_slice($out, 0, 3);
+    }
+
+    /** WGS84 → Landeskoordinaten LV95 (Näherungsformel von swisstopo, etwa 1 m genau): [Ost, Nord]. */
+    private function toLv95(float $lat, float $lon): array
+    {
+        $p = ($lat * 3600.0 - 169028.66) / 10000.0;
+        $l = ($lon * 3600.0 - 26782.5) / 10000.0;
+        $e = 2600072.37 + 211455.93 * $l - 10938.51 * $l * $p - 0.36 * $l * $p * $p - 44.54 * $l ** 3;
+        $n = 1200147.07 + 308807.95 * $p + 3745.25 * $l * $l + 76.63 * $p * $p - 194.56 * $l * $l * $p + 119.79 * $p ** 3;
+        return [$e, $n];
+    }
+
+    /**
+     * Testnaht des Prüfstands (Netzwerk): Photovoltaikanlagen im Umkreis von etwa 150 m um den Standort aus dem Register der
+     * Elektrizitätsproduktionsanlagen des Bundesamts für Energie (offene Daten, Schnittstelle von geo.admin.ch, ohne Schlüssel).
+     * Liefert die Attribute je Anlage oder null, wenn die Schnittstelle nicht antwortet. Koordinaten werden nicht protokolliert.
+     */
+    protected function swissQuery(float $lat, float $lon): ?array
+    {
+        list($e, $n) = $this->toLv95($lat, $lon);
+        $url = 'https://api3.geo.admin.ch/rest/services/api/MapServer/identify?' . http_build_query([
+            'geometryType' => 'esriGeometryPoint', 'geometry' => sprintf('%.0f,%.0f', $e, $n), 'imageDisplay' => '1000,1000,96',
+            'mapExtent' => sprintf('%.0f,%.0f,%.0f,%.0f', $e - 1000, $n - 1000, $e + 1000, $n + 1000), 'tolerance' => 75,
+            'layers' => 'all:ch.bfe.elektrizitaetsproduktionsanlagen', 'sr' => 2056, 'returnGeometry' => 'false',
+        ]);
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 25);
+        curl_setopt($ch, CURLOPT_USERAGENT, 'Symcon PVForecast');
+        $body = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($body === false || $code >= 400) { return null; }
+        $j = json_decode((string)$body, true);
+        if (!is_array($j) || !isset($j['results']) || !is_array($j['results'])) { return null; }
+        $out = [];
+        foreach ($j['results'] as $r) {
+            $a = is_array($r) ? ($r['attributes'] ?? null) : null;
+            if (is_array($a) && (($a['sub_category_en'] ?? '') === 'Photovoltaic')) { $out[] = $a; }
+        }
+        return $out;
+    }
+
+    /** Ausrichtung nach dem englischen Namen im Schweizer Register (South, Southwest, …) in der Zählweise dieses Moduls; null = unbekannt. */
+    private function swissAzimuth(string $en): ?float
+    {
+        $map = ['south' => 0.0, 'southwest' => 45.0, 'southeast' => -45.0, 'west' => 90.0, 'east' => -90.0, 'northwest' => 135.0, 'northeast' => -135.0, 'north' => 180.0];
+        return $map[mb_strtolower(str_replace([' ', '-'], '', trim($en)), 'UTF-8')] ?? null;
+    }
+
+    /** Eine Anlage des Schweizer Registers in die Felder des Assistenten (je Teilfläche Neigung und Ausrichtung); null ohne Leistung. Die Adresse wird bewusst nicht übernommen. */
+    private function registerEntrySwiss(array $a): ?array
+    {
+        $kwp = preg_match('/[\d.]+/', (string)($a['total_power'] ?? ''), $m) ? (float)$m[0] : 0.0;
+        if ($kwp <= 0.0) { return null; }
+        $year = preg_match('/(\d{4})\s*$/', (string)($a['beginning_of_operation'] ?? ''), $my) ? (int)$my[1] : 0;
+        $date = preg_match('/^(\d{1,2})\.(\d{1,2})\.(\d{4})/', (string)($a['beginning_of_operation'] ?? ''), $md) ? sprintf('%04d-%02d-%02d', (int)$md[3], (int)$md[2], (int)$md[1]) : '';
+        $tilts = is_array($a['detail_inclination'] ?? null) ? array_values($a['detail_inclination']) : [];
+        $azDe  = is_array($a['detail_orientation_de'] ?? null) ? array_values($a['detail_orientation_de']) : [];
+        $azEn  = is_array($a['detail_orientation_en'] ?? null) ? array_values($a['detail_orientation_en']) : [];
+        $parts = [];
+        $n = max(count($tilts), count($azDe));
+        for ($i = 0; $i < $n; $i++) {
+            $tl = isset($tilts[$i]) ? (string)$tilts[$i] : '';
+            $parts[] = [
+                'tilt' => preg_match('/\d+/', $tl, $mt) ? min(90.0, (float)$mt[0]) : null, 'tiltLabel' => trim($tl),
+                'az' => isset($azEn[$i]) ? $this->swissAzimuth((string)$azEn[$i]) : null, 'azLabel' => isset($azDe[$i]) ? trim((string)$azDe[$i]) : '',
+            ];
+        }
+        $first = $parts[0] ?? ['tilt' => null, 'tiltLabel' => '', 'az' => null, 'azLabel' => ''];
+        return [
+            'source' => 'ch', 'kwp' => $kwp, 'net' => 0.0, 'modules' => 0, 'year' => $year, 'date' => $date, 'art' => trim((string)($a['plant_type_de'] ?? '')),
+            'azLabel' => implode(' / ', array_filter(array_column($parts, 'azLabel'), 'strlen')), 'tiltLabel' => implode(' / ', array_filter(array_column($parts, 'tiltLabel'), 'strlen')),
+            'az' => $first['az'], 'tilt' => $first['tilt'], 'parts' => $parts, 'operator' => '', 'location' => '',
+        ];
+    }
+
+    /** Ausrichtung der Registerklasse (Süd, Süd-West, …) in der Zählweise dieses Moduls (Süd 0°, Ost −90°, West +90°); null = unbekannt/nachgeführt. */
+    private function registerAzimuth(string $label): ?float
+    {
+        $k = mb_strtolower(str_replace([' ', '-', '–'], '', trim($label)), 'UTF-8');
+        $map = ['süd' => 0.0, 'südwest' => 45.0, 'südost' => -45.0, 'west' => 90.0, 'ost' => -90.0, 'nordwest' => 135.0, 'nordost' => -135.0, 'nord' => 180.0];
+        return $map[$k] ?? null;
+    }
+
+    /** Neigung der Registerklasse („21 - 40 Grad“, „90 Grad (vertikal)“): untere Hälfte der Klasse, null = unbekannt. */
+    private function registerTilt(string $label): ?float
+    {
+        if (preg_match('/(\d+)\s*-\s*(\d+)/u', $label, $m)) { return (float)floor(((int)$m[1] + (int)$m[2]) / 2); }
+        if (preg_match('/(\d+)\s*Grad/u', $label, $m)) { return (float)min(90, (int)$m[1]); }
+        return null;
+    }
+
+    /** Eine Zeile des Registers in die Felder, die der Assistent braucht. */
+    private function registerEntry(array $r): array
+    {
+        $ms = null;
+        if (isset($r['InbetriebnahmeDatum']) && preg_match('/-?\d+/', (string)$r['InbetriebnahmeDatum'], $m)) { $ms = (int)$m[0]; }
+        $az = (string)($r['HauptausrichtungSolarModuleBezeichnung'] ?? '');
+        $ti = (string)($r['HauptneigungswinkelSolarmoduleBezeichnung'] ?? '');
+        return [
+            'kwp'     => (float)($r['Bruttoleistung'] ?? 0),
+            'net'     => (float)($r['Nettonennleistung'] ?? 0),
+            'modules' => (int)($r['AnzahlSolarModule'] ?? 0),
+            'azLabel' => trim($az),
+            'tiltLabel' => trim($ti),
+            'az'      => $this->registerAzimuth($az),
+            'tilt'    => $this->registerTilt($ti),
+            'year'    => $ms === null ? 0 : (int)gmdate('Y', (int)floor($ms / 1000)),
+            'date'    => $ms === null ? '' : gmdate('Y-m-d', (int)floor($ms / 1000)),
+            // Voll- oder Teileinspeisung laut Register (full|surplus|''); Beleg 30.11.2026: vor 2009 steht fast überall „Volleinspeisung“ (Altbestand)
+            'feedIn'  => (stripos((string)($r['VollTeilEinspeisungBezeichnung'] ?? ''), 'Voll') === 0) ? 'full' : ((stripos((string)($r['VollTeilEinspeisungBezeichnung'] ?? ''), 'Teil') === 0) ? 'surplus' : ''),
+            'art'     => trim((string)($r['ArtDerSolaranlageBezeichnung'] ?? '')),
+            // Nummern des Registers (keine Namen): verbinden die Photovoltaikeinheit mit Speichern desselben Betreibers/Standorts
+            'operator' => preg_match('/ABR\d+/', (string)($r['AnlagenbetreiberMaStRNummer'] ?? ''), $mo) ? $mo[0] : '',
+            'location' => preg_match('/SEL\d+/', (string)($r['LokationMastrNr'] ?? ''), $ml) ? $ml[0] : '',
+        ];
+    }
+
+    /** Land vorschlagen: 0 Deutschland, 1 Schweiz, 2 anderes Land (grobe Umrandung der Schweiz, der Nutzer kann ändern). */
+    private function registerCountryDefault(?float $lat, ?float $lon): int
+    {
+        if ($lat === null || $lon === null) { return 0; }
+        if ($lat >= 45.8 && $lat <= 47.81 && $lon >= 5.95 && $lon <= 10.5) { return 1; }
+        if ($lat >= 47.2 && $lat <= 55.1 && $lon >= 5.8 && $lon <= 15.1) { return 0; }
+        return 2;
+    }
+
+    /** Seite „Register“: Felder beim Öffnen der Seite gebaut (Land aus dem Standort der ersten Seite vorgeschlagen). */
+    public function WizardRegisterFormItems(): array
+    {
+        $b = $this->wizardBuffer();
+        $country = $this->registerCountryDefault($b['lat'], $b['lon']);
+        return [
+        ['type' => 'Label', 'caption' => 'Optional: the module can look up your plant in a public register and propose the number of modules, the direction and the tilt. Germany: Marktstammdatenregister of the Bundesnetzagentur; with “Next” the postcode and the approximate power are sent to marktstammdatenregister.de. Switzerland: register of the Federal Office of Energy (BFE); with “Next” the coordinates of the location from the first page and the approximate power are sent to api3.geo.admin.ch. Other countries have no such register. Leave the fields empty to skip this step.'],
+        ['type' => 'Select', 'name' => 'WizardRegCountry', 'caption' => 'Country', 'width' => '460px', 'value' => $country, 'options' => [
+            ['caption' => 'Germany (Marktstammdatenregister)', 'value' => 0],
+            ['caption' => 'Switzerland (register of the BFE)', 'value' => 1],
+            ['caption' => 'Other country (no register)', 'value' => 2],
+        ]],
+        ['type' => 'ValidationTextBox', 'name' => 'WizardRegPlz', 'caption' => 'Postcode (Germany only)', 'value' => ''],
+        ['type' => 'NumberSpinner', 'name' => 'WizardRegKwp', 'caption' => 'Power of the plant (kWp)', 'digits' => 2, 'minimum' => 0, 'maximum' => 20000, 'suffix' => ' kWp', 'value' => 0],
+        ['type' => 'NumberSpinner', 'name' => 'WizardRegModules', 'caption' => 'Number of modules (optional)', 'digits' => 0, 'minimum' => 0, 'maximum' => 100000, 'value' => 0],
+        ['type' => 'NumberSpinner', 'name' => 'WizardRegYear', 'caption' => 'Year of commissioning (optional)', 'digits' => 0, 'minimum' => 0, 'maximum' => 2100, 'value' => 0],
+        ['type' => 'Label', 'caption' => 'Germany: private plants are anonymized in the register; it shows power, number of modules and the class of direction and tilt, but no address or name. Switzerland: the register lists the plants near the location with power, tilt and direction per roof area (no number of modules). The power must match the register entry (see your commissioning documents); the number of modules (Germany only) or the year narrows the search.'],
+        ];
+    }
+
+    /** Seite „Register“: '' = in Ordnung (Leistung leer bzw. „anderes Land“ = Seite überspringen), sonst die Fehlermeldung. */
+    public function WizardRegisterValidate(int $country, string $plz, float $kwp, float $modules, float $year): string
+    {
+        if ($country !== 0 && $country !== 1) { return ''; }
+        $plz = trim($plz);
+        if ($country === 1) {
+            if ($kwp <= 0.0 && $plz === '') { return ''; }
+        } elseif ($plz === '' && $kwp <= 0.0) {
+            return '';
+        }
+        if ($country === 0 && !preg_match('/^\d{5}$/', $plz)) { return $this->t('⚠️ Please enter the 5-digit postcode (or leave the postcode and the power empty to skip this step).'); }
+        if (!is_finite($kwp) || $kwp <= 0.0 || $kwp > 20000.0) { return $this->t('⚠️ Please enter the power of the plant in kWp (or leave the postcode and the power empty to skip this step).'); }
+        if (!is_finite($modules) || $modules < 0.0 || $modules > 100000.0) { return $this->t('⚠️ The number of modules is optional (0 = unknown).'); }
+        if (!is_finite($year) || ($year != 0.0 && ($year < 1990.0 || $year > 2100.0))) { return $this->t('⚠️ The year of commissioning is optional (0 = unknown), otherwise for example 2014.'); }
+        return '';
+    }
+
+    /** Seite „Register“, „Weiter“: fragt das Register (nur bei ausgefüllten Feldern) und legt die Treffer im Zwischenspeicher ab. */
+    public function WizardRegisterLookup(int $country, string $plz, float $kwp, float $modules, float $year): void
+    {
+        $b = $this->wizardBuffer();
+        $plz = trim($plz);
+        $b['reg'] = ['status' => 'none', 'cands' => [], 'chosen' => null, 'more' => false, 'country' => $country];
+        $searching = ($country === 0 && $plz !== '' && $kwp > 0.0) || ($country === 1 && $kwp > 0.0);
+        if ($searching && $this->WizardRegisterValidate($country, $plz, $kwp, $modules, $year) === '') {
+            $c = [];
+            $failed = false;
+            if ($country === 1) {
+                // Schweiz: Anlagen in der Nähe des Standorts von Seite 1 (kein Postleitzahlfeld)
+                $rows = ($b['lat'] !== null && $b['lon'] !== null) ? $this->swissQuery((float)$b['lat'], (float)$b['lon']) : null;
+                if ($rows === null) { $failed = true; }
+                foreach ($rows ?? [] as $r) {
+                    if (!is_array($r)) { continue; }
+                    $e = $this->registerEntrySwiss($r);
+                    if ($e === null || abs($e['kwp'] - $kwp) > max(0.10 * $kwp, 0.2)) { continue; }
+                    if ($year > 0.0 && $e['year'] !== (int)round($year)) { continue; }
+                    $c[] = $e;
+                }
+            } else {
+                $tol = max(0.02 * $kwp, 0.05);
+                $rows = $this->mastrQuery($plz, $kwp - $tol, $kwp + $tol);
+                if ($rows === null) { $failed = true; }
+                foreach ($rows ?? [] as $r) {
+                    if (!is_array($r)) { continue; }
+                    $st = (string)($r['BetriebsStatusName'] ?? 'In Betrieb');
+                    if ($st !== '' && stripos($st, 'In Betrieb') === false) { continue; }
+                    $e = $this->registerEntry($r);
+                    if ($e['kwp'] <= 0.0) { continue; }
+                    if ($modules > 0.0 && $e['modules'] !== (int)round($modules)) { continue; }
+                    if ($year > 0.0 && $e['year'] !== (int)round($year)) { continue; }
+                    $c[] = $e;
+                }
+            }
+            if ($failed) {
+                $b['reg']['status'] = 'error';
+            } else {
+                usort($c, function ($x, $y) use ($kwp) { return [abs($x['kwp'] - $kwp), -$x['year']] <=> [abs($y['kwp'] - $kwp), -$y['year']]; });
+                $b['reg']['more'] = count($c) > 10;
+                $b['reg']['cands'] = array_slice($c, 0, 10);
+                $b['reg']['status'] = count($c) > 0 ? 'ok' : 'empty';
+            }
+        }
+        $this->wizardSave($b);
+    }
+
+    /** nextPage der Seite „Register“: mit Treffern zur Auswahl, sonst gleich zum Generator. */
+    public function WizardRegisterNext(): string
+    {
+        return $this->wizardBuffer()['reg']['status'] === 'ok' ? 'pick' : 'generator';
+    }
+
+    /** Text einer Zeile in der Trefferauswahl (nur, was das Register kennt). */
+    private function registerCandidateText(array $e): string
+    {
+        $p = [$this->t('%s kWp', $this->licenseNumber($e['kwp']))];
+        if ($e['modules'] > 0) { $p[] = $this->t('%s modules', (string)$e['modules']); }
+        if ($e['azLabel'] !== '') { $p[] = $this->t('direction %s', $e['azLabel']); }
+        if ($e['tiltLabel'] !== '') { $p[] = $this->t('tilt %s', $e['tiltLabel']); }
+        if ($e['year'] > 0) { $p[] = $this->t('commissioned %s', (string)$e['year']); }
+        if ($e['net'] > 0.0) { $p[] = $this->t('inverter %s kW', $this->licenseNumber($e['net'])); }
+        return implode(', ', $p);
+    }
+
+    /** Seite „Anlage im Register“: Auswahl unter den Treffern (die Auswahl wird beim Öffnen der Seite gebaut, nie per UpdateFormField). */
+    public function WizardRegisterItems(): array
+    {
+        $reg = $this->wizardBuffer()['reg'];
+        $c = $reg['cands'] ?? [];
+        $opts = [['caption' => $this->t('None of these, I enter the values by hand'), 'value' => 0]];
+        foreach ($c as $i => $e) { $opts[] = ['caption' => $this->registerCandidateText($e), 'value' => $i + 1]; }
+        $items = [['type' => 'Label', 'caption' => $this->t('In the register %d plant(s) match. Choose yours; the following pages are prefilled with it.', count($c))]];
+        if (!empty($reg['more'])) {
+            $items[] = ['type' => 'Label', 'caption' => $this->t('There are more matches than shown. Go back and add the number of modules or the year of commissioning to narrow the search.')];
+        }
+        $items[] = ['type' => 'Select', 'name' => 'WizardRegChoice', 'caption' => 'Plant', 'width' => '560px', 'value' => count($c) === 1 ? 1 : 0, 'options' => $opts];
+        if (($reg['country'] ?? 0) !== 1) {
+            $items[] = ['type' => 'Label', 'caption' => 'Direction and tilt are only classes in the register. The next page proposes a value inside the class; please check it against your roof.'];
+        }
+        return $items;
+    }
+
+    /** Seite „Anlage im Register“, „Weiter“: merkt sich die gewählte Anlage (0 = keine). */
+    public function WizardRegisterChoose(int $choice): void
+    {
+        $b = $this->wizardBuffer();
+        $c = $b['reg']['cands'] ?? [];
+        $b['reg']['chosen'] = ($choice >= 1 && isset($c[$choice - 1])) ? $c[$choice - 1] : null;
+        if (is_array($b['reg']['chosen'])) { $b['reg']['chosen']['storage'] = $this->registerStorage($b['reg']['chosen']); }
+        $this->wizardSave($b);
+    }
+
+    /** Seite „Generator“: Felder, beim Öffnen der Seite gebaut (Vorbelegung aus dem Register nur für den ersten Generator). */
+    public function WizardGeneratorItems(): array
+    {
+        $b = $this->wizardBuffer();
+        $d = ['name' => $this->t('Generator %d', count($this->pvGenerators()) + count($b['rows']) + 1), 'modules' => 0, 'wp' => 0, 'tilt' => 30, 'az' => 0];
+        $notes = [];
+        $reg = $b['reg'];
+        if (count($b['rows']) === 0) {
+            $ch = $reg['chosen'] ?? null;
+            if (is_array($ch)) {
+                if ($ch['modules'] > 0) {
+                    $d['modules'] = (int)$ch['modules'];
+                    $d['wp'] = (int)round($ch['kwp'] * 1000.0 / $ch['modules']);
+                }
+                if ($ch['tilt'] !== null) { $d['tilt'] = (int)$ch['tilt']; }
+                if ($ch['az'] !== null) { $d['az'] = (float)$ch['az']; }
+                if (($ch['source'] ?? '') === 'ch') {
+                    $notes[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ Prefilled from the register: %s. The register has no data on the modules: please enter their number and the power of one module from the data sheet, and check direction and tilt on your roof.', $this->registerCandidateText($ch))];
+                    if (count($ch['parts'] ?? []) > 1) {
+                        $notes[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ The register lists %d roof areas for this plant. The first one is entered here; add one generator for each area (“Another generator after this one”) with the number of modules on it.', count($ch['parts']))];
+                    }
+                } else {
+                    $notes[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ Prefilled from the register: %s. The register knows only the classes of direction and tilt; please check both on your roof, and the power of one module from the data sheet.', $this->registerCandidateText($ch))];
+                }
+                foreach ($ch['storage'] ?? [] as $sto) {
+                    $notes[] = ['type' => 'Label', 'caption' => $this->t('🔋 Storage in the register: %s kWh usable, %s kW, since %s (%s). It is only shown here for your information; the forecast does not need it.',
+                        $sto['kwh'] > 0 ? $this->licenseNumber($sto['kwh']) : '–', $this->licenseNumber($sto['kw']), $sto['year'] > 0 ? (string)$sto['year'] : '–',
+                        $sto['sameLocation'] ? $this->t('at the same location') : $this->t('of the same operator'))];
+                }
+            } elseif (($reg['status'] ?? 'none') === 'error') {
+                $notes[] = ['type' => 'Label', 'caption' => $this->t('⚠️ The register did not answer (it is an unofficial interface and may be unavailable). Please enter the values by hand.')];
+            } elseif (($reg['status'] ?? 'none') === 'empty') {
+                $notes[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ No matching plant found in the register. Please enter the values by hand.')];
+            }
+        }
+        return array_merge($notes, [
+                        ['type' => 'Label', 'caption' => 'One generator is one roof area (or MPP tracker) with the same tilt and direction.'],
+                        ['type' => 'ValidationTextBox', 'name' => 'WizardName', 'caption' => 'Name', 'value' => $d['name']],
+                        ['type' => 'NumberSpinner', 'name' => 'WizardModules', 'caption' => 'Number of modules', 'digits' => 0, 'minimum' => 0, 'maximum' => 100000, 'value' => $d['modules']],
+                        ['type' => 'NumberSpinner', 'name' => 'WizardWp', 'caption' => 'Power of one module', 'digits' => 0, 'minimum' => 0, 'maximum' => 1000, 'suffix' => ' Wp', 'value' => $d['wp']],
+                        ['type' => 'Label', 'name' => 'WizardWpHint', 'caption' => 'You find the power of one module on its data sheet or label (for example 400 Wp). The power of the generator is calculated from the number and the power of the modules.'],
+                        ['type' => 'NumberSpinner', 'name' => 'WizardLength', 'caption' => 'Module length (optional)', 'digits' => 0, 'minimum' => 0, 'maximum' => 3000, 'suffix' => ' mm', 'value' => 0],
+                        ['type' => 'NumberSpinner', 'name' => 'WizardWidth', 'caption' => 'Module width (optional)', 'digits' => 0, 'minimum' => 0, 'maximum' => 3000, 'suffix' => ' mm', 'value' => 0],
+                        ['type' => 'Label', 'name' => 'WizardSizeHint', 'caption' => 'Length and width from the data sheet. Only used for the total module area (for example for the InverterHub), leave 0 if unknown. The forecast does not need them.'],
+                        ['type' => 'NumberSpinner', 'name' => 'WizardTilt', 'caption' => 'Tilt', 'digits' => 0, 'minimum' => 0, 'maximum' => 90, 'suffix' => ' °', 'value' => $d['tilt']],
+                        ['type' => 'Label', 'name' => 'WizardTiltHint', 'caption' => '0° = flat, 90° = vertical. A typical roof has 20° to 45°.'],
+                        ['type' => 'Select', 'name' => 'WizardAzSource', 'caption' => 'How is the direction counted?', 'width' => '460px', 'value' => 0, 'options' => [
+                            ['caption' => 'Like this module: south 0°, east −90°, west +90°', 'value' => 0],
+                            ['caption' => 'Compass: north 0°, east 90°, south 180°', 'value' => 1],
+                            ['caption' => 'Solcast: north 0°, west 90°, south 180°', 'value' => 2],
+                        ]],
+                        ['type' => 'NumberSpinner', 'name' => 'WizardAzValue', 'caption' => 'Direction', 'digits' => 1, 'minimum' => -360, 'maximum' => 360, 'suffix' => ' °', 'value' => $d['az']],
+                        ['type' => 'Label', 'name' => 'WizardAzValueHint', 'caption' => 'It is converted into the convention of this module, the summary shows the result.'],
+                        ['type' => 'SelectVariable', 'name' => 'WizardPowerVar', 'caption' => 'Measured power (optional)'],
+                        ['type' => 'Label', 'name' => 'WizardPowerVarHint', 'caption' => 'Archived power of the inverter in W or kW. Only needed for the self-calibration and the forecast accuracy. For an inverter with several orientations select it for only one generator.'],
+                        ['type' => 'CheckBox', 'name' => 'WizardMore', 'caption' => 'Another generator after this one', 'value' => false],
+                    ]);
+    }
+
+    /** Seite „Wechselrichterleistung“: Felder, beim Öffnen der Seite gebaut (Vorschlag aus der Nettonennleistung der gewählten Registeranlage). */
+    public function WizardAcItems(): array
+    {
+        $ac = (float)$this->ReadPropertyFloat('PVF_ACLimit');
+        $notes = [];
+        $ch = $this->wizardBuffer()['reg']['chosen'] ?? null;
+        if ($ac <= 0.0 && is_array($ch) && $ch['net'] > 0.0 && $ch['net'] < $ch['kwp'] - 0.001) {
+            $ac = (float)$ch['net'];
+            $notes[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ Prefilled with the net nominal power of the register (%s kW). Please check that it is the sum of your inverters.', $this->licenseNumber($ac))];
+        }
+        return array_merge($notes, [
+                        ['type' => 'Label', 'caption' => 'Optional: if the DC power of the generators (kWp) is higher than the inverter power (for example 11.8 kWp on a 10 kW inverter), enter the inverter power. The forecast then stays at or below it. 0 = no limit.'],
+                        ['type' => 'NumberSpinner', 'name' => 'WizardAC', 'caption' => 'Inverter power (AC) of the plant', 'digits' => 1, 'minimum' => 0, 'maximum' => 1000000, 'suffix' => ' kW', 'value' => $ac],
+                    ]);
+    }
+
 
     /** Zusammenfassung (Formularfelder der letzten Seite). */
     public function WizardSummaryItems(float $ac): array
@@ -1099,11 +1520,69 @@ class PVPrognose extends IPSModule
             IPS_SetProperty($this->InstanceID, 'PVF_Longitude', (float)$b['lon']);
         }
         if ($ac > 0.0) { IPS_SetProperty($this->InstanceID, 'PVF_ACLimit', $ac); }
-        $this->wizardSave(['lat' => null, 'lon' => null, 'rows' => []]);
+        $this->storeRegisterInfo($b['reg']['chosen'] ?? null);
+        $this->wizardSave(['lat' => null, 'lon' => null, 'rows' => [], 'reg' => ['status' => 'none', 'cands' => [], 'chosen' => null]]);
         IPS_ApplyChanges($this->InstanceID);
         $kwp = 0.0;
         foreach ($rows as $r) { $kwp += (float)($r['kWp'] ?? 0); }
         return $this->t('✅ Saved: %d generator(s) added, the list now has %d generator(s) with %s kWp. The previous list is kept as a backup. Please close this form WITHOUT saving and open it again, otherwise it shows the old state.', count($b['rows']), count($rows), $this->shortNumber($kwp));
+    }
+
+    /**
+     * Merkt sich die Registerdaten der im Assistenten gewählten Anlage (nur nach dem „OK“ des Nutzers) im Attribut
+     * PVF_RegisterInfo, damit andere Module sie über PVF_GetRegisterInfo lesen können (Dietmar 30.11.2026: Speicher und
+     * Inbetriebnahme für die anderen Module bereitstellen). Gespeichert werden nur technische Angaben; Nummern des Registers
+     * (Betreiber, Standort) bleiben draußen. Ohne gewählte Anlage bleibt ein früherer Stand unverändert.
+     */
+    private function storeRegisterInfo($chosen): void
+    {
+        if (!is_array($chosen)) { return; }
+        $storage = [];
+        foreach (($chosen['storage'] ?? []) as $st) {
+            $storage[] = ['kwh' => round((float)$st['kwh'], 3), 'kw' => round((float)$st['kw'], 3), 'year' => (int)$st['year'], 'sameLocation' => (bool)$st['sameLocation']];
+        }
+        $this->WriteAttributeString('PVF_RegisterInfo', json_encode([
+            'source'        => (($chosen['source'] ?? '') === 'ch') ? 'bfe' : 'mastr',
+            'country'       => (($chosen['source'] ?? '') === 'ch') ? 'CH' : 'DE',
+            'fetched'       => time(),
+            'kwp'           => round((float)$chosen['kwp'], 3),
+            'commissioning' => (string)($chosen['date'] ?? ''),
+            // Nur ab Inbetriebnahme 2012 verlässlich (davor steht im Register meist die Altbestands-Voreinstellung „Volleinspeisung“): sonst leer
+            'feedIn'        => ((int)($chosen['year'] ?? 0) >= 2012 && in_array(($chosen['feedIn'] ?? ''), ['full', 'surplus'], true)) ? $chosen['feedIn'] : '',
+            'year'          => (int)($chosen['year'] ?? 0),
+            'modules'       => (int)($chosen['modules'] ?? 0),
+            'netKw'         => round((float)($chosen['net'] ?? 0), 3),
+            'azimuthClass'  => (string)($chosen['azLabel'] ?? ''),
+            'azimuth'       => $chosen['az'] ?? null,
+            'tiltClass'     => (string)($chosen['tiltLabel'] ?? ''),
+            'tilt'          => $chosen['tilt'] ?? null,
+            'areas'         => count($chosen['parts'] ?? []),
+            'storage'       => $storage,
+        ], JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * Vertrag PVF_CONTRACT_REGISTER 1.0 (rein lesend): Die Angaben aus dem öffentlichen Anlagenregister (Deutschland:
+     * Marktstammdatenregister, Schweiz: Register des Bundesamts für Energie), die der Nutzer im Einrichtungsassistenten
+     * für diese Anlage übernommen hat. {contractVersion, available, source 'mastr'|'bfe'|'', country, fetched (Unix-Zeit),
+     * kwp, commissioning ('Y-m-d' oder ''), feedIn ('full' = Volleinspeisung, 'surplus' = Teileinspeisung mit Eigenverbrauch, '' = unbekannt; nur Deutschland und nur ab Inbetriebnahme 2012, davor steht im Register meist die Altbestands-Voreinstellung), year (0 = unbekannt), modules (0 = unbekannt), netKw (Nettonennleistung des
+     * Wechselrichters, 0 = unbekannt), azimuthClass/tiltClass (Text der Registerklasse), azimuth/tilt (Zahl in der Zählweise
+     * dieses Moduls bzw. Grad, null = unbekannt, Klassenmitte), areas (Zahl der Teilflächen), storage [{kwh, kw, year,
+     * sameLocation}]}. Ohne Übernahme: available = false und leere Felder. Die Angaben stammen aus dem Register, nicht von der Anlage:
+     * sie können fehlen, veraltet oder gerundet sein (Ausrichtung und Neigung sind in Deutschland nur Klassen).
+     */
+    public function GetRegisterInfo(): array
+    {
+        $j = json_decode((string)$this->ReadAttributeString('PVF_RegisterInfo'), true);
+        $empty = ['contractVersion' => PVF_CONTRACT_REGISTER, 'available' => false, 'source' => '', 'country' => '', 'fetched' => 0, 'kwp' => 0.0, 'commissioning' => '', 'feedIn' => '',
+            'year' => 0, 'modules' => 0, 'netKw' => 0.0, 'azimuthClass' => '', 'azimuth' => null, 'tiltClass' => '', 'tilt' => null, 'areas' => 0, 'storage' => []];
+        if (!is_array($j) || !isset($j['source'])) { return $empty; }
+        $out = array_merge($empty, $j, ['contractVersion' => PVF_CONTRACT_REGISTER, 'available' => true]);
+        // Der Zwischenspeicher ist JSON: 45.0 kommt als 45 zurück. Der Vertrag liefert Zahlen immer als Fließkommazahl (oder null).
+        foreach (['kwp', 'netKw'] as $k) { $out[$k] = (float)$out[$k]; }
+        foreach (['azimuth', 'tilt'] as $k) { $out[$k] = $out[$k] === null ? null : (float)$out[$k]; }
+        foreach (['fetched', 'year', 'modules', 'areas'] as $k) { $out[$k] = (int)$out[$k]; }
+        return $out;
     }
 
     /** Holt die vom Assistenten gesicherte Generatorliste zurück; die jetzige wird dabei selbst zur Sicherung (rückgängig machbar). */
@@ -1179,30 +1658,27 @@ class PVPrognose extends IPSModule
                 'onUndo' => $nothing,
             ],
             [
+                // Optional: Anlage im Register suchen (Etappe B: Deutschland Marktstammdatenregister, Schweiz BFE/Pronovo). Felder leer = Seite überspringen.
+                'name' => 'register',
+                'caption' => 'Register (optional)',
+                'items' => 'return PVF_WizardRegisterFormItems($id);',
+                'validate' => 'return PVF_WizardRegisterValidate($id, $WizardRegCountry, $WizardRegPlz, $WizardRegKwp, $WizardRegModules, $WizardRegYear);',
+                'onConfirm' => 'PVF_WizardRegisterLookup($id, $WizardRegCountry, $WizardRegPlz, $WizardRegKwp, $WizardRegModules, $WizardRegYear);',
+                'onUndo' => $nothing,
+                'nextPage' => 'return PVF_WizardRegisterNext($id);',
+            ],
+            [
+                'name' => 'pick',
+                'caption' => 'Plant in the register',
+                'items' => 'return PVF_WizardRegisterItems($id);',
+                'onConfirm' => 'PVF_WizardRegisterChoose($id, $WizardRegChoice);',
+                'onUndo' => $nothing,
+                'nextPage' => 'generator',
+            ],
+            [
                 'name' => 'generator',
                 'caption' => 'Generator',
-                'items' => [
-                    ['type' => 'Label', 'caption' => 'One generator is one roof area (or MPP tracker) with the same tilt and direction.'],
-                    ['type' => 'ValidationTextBox', 'name' => 'WizardName', 'caption' => 'Name', 'value' => $this->t('Generator %d', count($this->pvGenerators()) + 1)],
-                    ['type' => 'NumberSpinner', 'name' => 'WizardModules', 'caption' => 'Number of modules', 'digits' => 0, 'minimum' => 0, 'maximum' => 10000, 'value' => 0],
-                    ['type' => 'NumberSpinner', 'name' => 'WizardWp', 'caption' => 'Power of one module', 'digits' => 0, 'minimum' => 0, 'maximum' => 1000, 'suffix' => ' Wp', 'value' => 0],
-                    ['type' => 'Label', 'name' => 'WizardWpHint', 'caption' => 'You find the power of one module on its data sheet or label (for example 400 Wp). The power of the generator is calculated from the number and the power of the modules.'],
-                    ['type' => 'NumberSpinner', 'name' => 'WizardLength', 'caption' => 'Module length (optional)', 'digits' => 0, 'minimum' => 0, 'maximum' => 3000, 'suffix' => ' mm', 'value' => 0],
-                    ['type' => 'NumberSpinner', 'name' => 'WizardWidth', 'caption' => 'Module width (optional)', 'digits' => 0, 'minimum' => 0, 'maximum' => 3000, 'suffix' => ' mm', 'value' => 0],
-                    ['type' => 'Label', 'name' => 'WizardSizeHint', 'caption' => 'Length and width from the data sheet. Only used for the total module area (for example for the InverterHub), leave 0 if unknown. The forecast does not need them.'],
-                    ['type' => 'NumberSpinner', 'name' => 'WizardTilt', 'caption' => 'Tilt', 'digits' => 0, 'minimum' => 0, 'maximum' => 90, 'suffix' => ' °', 'value' => 30],
-                    ['type' => 'Label', 'name' => 'WizardTiltHint', 'caption' => '0° = flat, 90° = vertical. A typical roof has 20° to 45°.'],
-                    ['type' => 'Select', 'name' => 'WizardAzSource', 'caption' => 'How is the direction counted?', 'width' => '460px', 'value' => 0, 'options' => [
-                        ['caption' => 'Like this module: south 0°, east −90°, west +90°', 'value' => 0],
-                        ['caption' => 'Compass: north 0°, east 90°, south 180°', 'value' => 1],
-                        ['caption' => 'Solcast: north 0°, west 90°, south 180°', 'value' => 2],
-                    ]],
-                    ['type' => 'NumberSpinner', 'name' => 'WizardAzValue', 'caption' => 'Direction', 'digits' => 1, 'minimum' => -360, 'maximum' => 360, 'suffix' => ' °', 'value' => 0],
-                    ['type' => 'Label', 'name' => 'WizardAzValueHint', 'caption' => 'It is converted into the convention of this module, the summary shows the result.'],
-                    ['type' => 'SelectVariable', 'name' => 'WizardPowerVar', 'caption' => 'Measured power (optional)'],
-                    ['type' => 'Label', 'name' => 'WizardPowerVarHint', 'caption' => 'Archived power of the inverter in W or kW. Only needed for the self-calibration and the forecast accuracy. For an inverter with several orientations select it for only one generator.'],
-                    ['type' => 'CheckBox', 'name' => 'WizardMore', 'caption' => 'Another generator after this one', 'value' => false],
-                ],
+                'items' => 'return PVF_WizardGeneratorItems($id);',
                 'validate' => 'return PVF_WizardValidateGenerator($id, $WizardName, $WizardModules, $WizardWp, $WizardLength, $WizardWidth, $WizardTilt, $WizardAzSource, $WizardAzValue, $WizardPowerVar);',
                 'onConfirm' => 'PVF_WizardAddGenerator($id, $WizardName, $WizardModules, $WizardWp, $WizardLength, $WizardWidth, $WizardTilt, $WizardAzSource, $WizardAzValue, $WizardPowerVar);',
                 'onUndo' => 'PVF_WizardUndoGenerator($id);',
@@ -1212,10 +1688,7 @@ class PVPrognose extends IPSModule
             [
                 'name' => 'ac',
                 'caption' => 'Inverter power',
-                'items' => [
-                    ['type' => 'Label', 'caption' => 'Optional: if the DC power of the generators (kWp) is higher than the inverter power (for example 11.8 kWp on a 10 kW inverter), enter the inverter power. The forecast then stays at or below it. 0 = no limit.'],
-                    ['type' => 'NumberSpinner', 'name' => 'WizardAC', 'caption' => 'Inverter power (AC) of the plant', 'digits' => 1, 'minimum' => 0, 'maximum' => 1000000, 'suffix' => ' kW', 'value' => (float)$this->ReadPropertyFloat('PVF_ACLimit')],
-                ],
+                'items' => 'return PVF_WizardAcItems($id);',
                 'nextPage' => 'summary',
             ],
             [
@@ -1234,6 +1707,105 @@ class PVPrognose extends IPSModule
             'onClick' => 'PVF_WizardStart($id);',
             'popup' => ['caption' => 'Setup assistant', 'closeCaption' => $this->t('Cancel'), 'pages' => $pages],
         ];
+    }
+
+    /**
+     * Rückblick-Test („Anlagen-Abstimmung“), nur auf Knopfdruck: rechnet die letzten 30 Tage aus dem historischen Wetter von
+     * Open-Meteo mit den gespeicherten Generatoren nach und vergleicht sie mit der archivierten Leistung. Gruppiert wird nach
+     * Leistungsvariable: eine Variable, die bei mehreren Zeilen steht, misst deren Summe und wird mit der Summe der Zeilen
+     * verglichen (so wie die Selbstkalibrierung sie nicht einer einzelnen Zeile zuordnen kann). Tage mit abgeregelter Erzeugung
+     * (Sondereffekt) und Tage an der Wechselrichtergrenze zählen nicht. Reine Auskunft: ändert weder Eigenschaften noch Prognose,
+     * lernt nichts. Aufruf aus dem Formular: echo PVF_Backtest($id);
+     */
+    public function Backtest(): string
+    {
+        $days = 30;
+        $gens = array_values(array_filter($this->pvGenerators(), function ($g) { return $g['kwp'] > 0.0; }));
+        if (count($gens) === 0) {
+            return $this->t('ℹ️ No generator with kWp is entered (or not saved yet). Enter the generators, press “Apply” and try again.');
+        }
+        $groups = []; $totalKwp = 0.0; $measKwp = 0.0;
+        foreach ($gens as $g) {
+            $totalKwp += (float)$g['kwp'];
+            $vid = (int)$g['powervar'];
+            if ($vid > 0 && IPS_VariableExists($vid)) { $groups[$vid][] = $g; $measKwp += (float)$g['kwp']; }
+        }
+        if (count($groups) === 0) {
+            return $this->t('ℹ️ No measured power (power variable per generator, archived) is entered, so there is nothing to compare with. Enter it in the column “Power (W, archived)”, press “Apply” and try again.');
+        }
+        $maxRows = 12;
+        $rows = 0;
+        foreach ($groups as $list) { $rows += count($list); }
+        if ($rows > $maxRows) {
+            return $this->t('ℹ️ The back-test compares at most %d generator rows (every row needs a weather request). Your plant has %d rows with a measurement.', $maxRows, $rows);
+        }
+        $events = $this->calibrationEvents($days);
+        $kwh = function (float $v): string { return $v >= 100.0 ? (string)round($v) : $this->shortNumber(round($v, 1)); };
+        $lines = [];
+        $lat = $this->ReadPropertyFloat('PVF_Latitude');
+        $lon = $this->ReadPropertyFloat('PVF_Longitude');
+        if (abs($lat - 49.0) < 0.0005 && abs($lon - 9.0) < 0.0005) {
+            $lines[] = $this->t('⚠️ Latitude and longitude are still the placeholder 49.0 / 9.0: the weather is looked up for the wrong place. Please enter the location of the plant first.');
+        }
+        $sumModel = 0.0; $sumMeas = 0.0; $groupNo = 0; $skippedTotal = 0; $clippedTotal = 0;
+        foreach ($groups as $vid => $list) {
+            $groupNo++;
+            $hourly = [];
+            $share = 0.0;
+            foreach ($list as $g) {
+                $past = $this->fetchOpenMeteoPast($g, $days);
+                if ($past === null) {
+                    return $this->t('⚠️ Open-Meteo did not answer (no connection or the service is busy). Try again later.');
+                }
+                foreach ($past as $date => $h) {
+                    if (!isset($hourly[$date])) { $hourly[$date] = array_fill(0, count($h), 0.0); }
+                    foreach ($h as $i => $w) { $hourly[$date][$i] += $w; }
+                }
+                $share += $this->generatorAcShareW($g);
+            }
+            $names = implode(' + ', array_map(function ($g) { return $g['name'] !== '' ? $g['name'] : ('#' . $g['powervar']); }, $list));
+            $pairs = []; $skipped = 0; $clipped = 0;
+            foreach ($hourly as $date => $h) {
+                $pred = array_sum($h) / 1000.0;
+                if ($pred < 0.2) { continue; }
+                $dayStart = strtotime($date);
+                if ($this->dayHasSpecialEvent($events, $dayStart, $this->dayEndExclusive($dayStart) - 1, 'pv')) { $skipped++; continue; }
+                if ($share > 0.0 && max($h) >= 0.97 * $share) { $clipped++; continue; }
+                $meas = $this->measuredKwh($vid, $dayStart);
+                if ($meas === null) { continue; }
+                $pairs[] = [$pred, $meas];
+            }
+            $skippedTotal += $skipped; $clippedTotal += $clipped;
+            $n = count($pairs);
+            if ($n < 5) {
+                $lines[] = $this->t('• %s: only %d day(s) with measured values in the archive, too few to compare (at least 5 are needed). Is the power variable archived and does it have values?', $names, $n);
+                continue;
+            }
+            $m = 0.0; $a = 0.0; $ratios = [];
+            foreach ($pairs as $pr) { $m += $pr[0]; $a += $pr[1]; $ratios[] = $pr[1] / $pr[0]; }
+            sort($ratios);
+            $median = $ratios[(int)floor($n / 2)];
+            $ratio = ($m > 0.0) ? $a / $m : 0.0;
+            $bias = ($a > 0.0) ? ($m - $a) / $a * 100.0 : 0.0;
+            $sumModel += $m; $sumMeas += $a;
+            $icon = (abs($bias) <= 10.0) ? '✅' : ((abs($bias) <= 30.0) ? 'ℹ️' : '⚠️');
+            $lines[] = $this->t('%s %s: %d days compared, model %s kWh, measured %s kWh, measurement/model %s (median of the days %s), model %+.1f %% against the measurement', $icon, $names, $n, $kwh($m), $kwh($a), $this->shortNumber($ratio), $this->shortNumber($median), $bias);
+            if (abs($bias) > 30.0) {
+                $lines[] = '   ' . $this->t('Differences of this size usually come from the orientation (azimuth: 0° = south), the power in kWp, the unit of the measured variable (W or kW) or a measurement that covers other generators too.');
+            } elseif (abs($bias) > 10.0) {
+                $lines[] = '   ' . $this->t('A value for the column “Correction”: %s (the self-calibration finds it by itself when it is switched on).', $this->shortNumber(max(0.4, min(1.6, $ratio))));
+            }
+        }
+        if ($sumModel > 0.0) {
+            $tb = ($sumMeas > 0.0) ? ($sumModel - $sumMeas) / $sumMeas * 100.0 : 0.0;
+            $lines[] = $this->t('Total of the compared generators: model %s kWh, measured %s kWh, model %+.1f %% against the measurement. %s of %s kWp of the plant have a measurement.', $kwh($sumModel), $kwh($sumMeas), $tb, $this->shortNumber($measKwp), $this->shortNumber($totalKwp));
+        }
+        if ($skippedTotal > 0 || $clippedTotal > 0) {
+            $lines[] = $this->t('Left out: %d day(s) with curtailed generation (special effect) and %d day(s) at the inverter limit.', $skippedTotal, $clippedTotal);
+        }
+        array_unshift($lines, $this->t('🔎 Back-test of the last %d days with the historical weather of Open-Meteo (nothing is changed or learned):', $days));
+        $lines[] = $this->t('The model uses the irradiance calculated by Open-Meteo, not your own sensors; single days can deviate, look at the sum.');
+        return implode("\n", $lines);
     }
 
     /**
