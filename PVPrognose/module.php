@@ -935,7 +935,8 @@ class PVPrognose extends IPSModule
         $b = is_array($b) ? $b : [];
         return ['lat' => $b['lat'] ?? null, 'lon' => $b['lon'] ?? null, 'rows' => (isset($b['rows']) && is_array($b['rows'])) ? $b['rows'] : [],
             'reg' => (isset($b['reg']) && is_array($b['reg'])) ? $b['reg'] : ['status' => 'none', 'cands' => [], 'chosen' => null],
-            'plzAuto' => (isset($b['plzAuto']) && is_array($b['plzAuto'])) ? $b['plzAuto'] : null];
+            'plzAuto' => (isset($b['plzAuto']) && is_array($b['plzAuto'])) ? $b['plzAuto'] : null,
+            'ac' => (isset($b['ac']) && is_numeric($b['ac'])) ? (float)$b['ac'] : null];
     }
 
     private function wizardSave(array $b): void
@@ -1448,6 +1449,16 @@ class PVPrognose extends IPSModule
                     $c[] = $e;
                 }
             }
+            // Stimmt die angegebene Leistung bei einem Teil der Treffer (fast) genau, sind nur diese gemeint: private Anlagen sind im Register
+            // anonym, die Leistung ist das beste Merkmal. Die Übrigen im Fenster werden gezählt und genannt, nicht gezeigt. Sonst gilt das Fenster.
+            if (!$failed && $kwp > 0.0 && !$byNumber) {
+                $tolExact = max(0.005 * $kwp, 0.01);
+                $exact = array_values(array_filter($c, function ($e) use ($kwp, $tolExact) { return abs($e['kwp'] - $kwp) <= $tolExact; }));
+                if (count($exact) > 0 && count($exact) < count($c)) {
+                    $b['reg']['hidden'] = count($c) - count($exact);
+                    $c = $exact;
+                }
+            }
             if ($failed) {
                 $b['reg']['status'] = 'error';
             } else {
@@ -1481,7 +1492,8 @@ class PVPrognose extends IPSModule
         if ($e['modules'] > 0) { $p[] = $this->t('%s modules', (string)$e['modules']); }
         if ($e['azLabel'] !== '') { $p[] = $this->t('direction %s', $e['azLabel']); }
         if ($e['tiltLabel'] !== '') { $p[] = $this->t('tilt %s', $e['tiltLabel']); }
-        if ($e['year'] > 0) { $p[] = $this->t('commissioned %s', (string)$e['year']); }
+        if (($e['date'] ?? '') !== '' && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $e['date'], $dm)) { $p[] = $this->t('commissioned %s', $dm[3] . '.' . $dm[2] . '.' . $dm[1]); }
+        elseif ($e['year'] > 0) { $p[] = $this->t('commissioned %s', (string)$e['year']); }
         if ($e['net'] > 0.0) { $p[] = $this->t('inverter %s kW', $this->licenseNumber($e['net'])); }
         return implode(', ', $p);
     }
@@ -1505,6 +1517,9 @@ class PVPrognose extends IPSModule
             $items = array_merge([['type' => 'Label', 'caption' => $this->t('ℹ️ No matching plant found in the register. Please enter the values by hand.')]], $derived);
         } else {
             $items = array_merge([['type' => 'Label', 'caption' => $this->t('In the register %d plant(s) match. Choose yours; the following pages are prefilled with it.', count($c))]], $derived);
+            if (!empty($reg['hidden'])) {
+                $items[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ Only plants with exactly your power are shown; %d more plant(s) with a similar power are hidden. If yours is not among them, go back and change the power slightly.', (int)$reg['hidden'])];
+            }
             if (!empty($reg['more'])) {
                 $items[] = ['type' => 'Label', 'caption' => $this->t('There are more matches than shown. Go back and add the number of modules or the year of commissioning to narrow the search.')];
             }
@@ -1585,10 +1600,11 @@ class PVPrognose extends IPSModule
     /** Seite „Wechselrichterleistung“: Felder, beim Öffnen der Seite gebaut (Vorschlag aus der Nettonennleistung der gewählten Registeranlage). */
     public function WizardAcItems(): array
     {
-        $ac = (float)$this->ReadPropertyFloat('PVF_ACLimit');
+        $wb = $this->wizardBuffer();
+        $ac = $wb['ac'] !== null ? (float)$wb['ac'] : (float)$this->ReadPropertyFloat('PVF_ACLimit');   // schon eingegebener Wert (Zurück/Weiter) vor der gespeicherten Einstellung
         $notes = [];
-        $ch = $this->wizardBuffer()['reg']['chosen'] ?? null;
-        if ($ac <= 0.0 && is_array($ch) && $ch['net'] > 0.0 && $ch['net'] < $ch['kwp'] - 0.001) {
+        $ch = $wb['reg']['chosen'] ?? null;
+        if ($wb['ac'] === null && $ac <= 0.0 && is_array($ch) && $ch['net'] > 0.0 && $ch['net'] < $ch['kwp'] - 0.001) {
             $ac = (float)$ch['net'];
             $notes[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ Prefilled with the net nominal power of the register (%s kW). Please check that it is the sum of your inverters.', $this->licenseNumber($ac))];
         }
@@ -1599,10 +1615,21 @@ class PVPrognose extends IPSModule
     }
 
 
-    /** Zusammenfassung (Formularfelder der letzten Seite). */
-    public function WizardSummaryItems(float $ac): array
+    /** Seite „Wechselrichterleistung“, validate („Weiter“): prüft den Wert und legt ihn im Zwischenspeicher ab; '' = in Ordnung. */
+    public function WizardAcCheck(float $ac): string
+    {
+        if (!is_finite($ac) || $ac < 0.0 || $ac > 1000000.0) { return $this->t('⚠️ Please enter the inverter power as a number between 0 and 1000000 kW (0 = no limit).'); }
+        $b = $this->wizardBuffer();
+        $b['ac'] = round($ac, 3);
+        $this->wizardSave($b);
+        return '';
+    }
+
+    /** Zusammenfassung (Formularfelder der letzten Seite). $ac < 0: der Wert aus dem Zwischenspeicher (so ruft es der Assistent auf). */
+    public function WizardSummaryItems(float $ac = -1.0): array
     {
         $b = $this->wizardBuffer();
+        if ($ac < 0.0) { $ac = (float)($b['ac'] ?? 0.0); }
         $items = [['type' => 'Label', 'caption' => $this->t('This is what will be entered into the form:')]];
         if ($b['lat'] !== null) {
             $items[] = ['type' => 'Label', 'caption' => '• ' . $this->t('Location: %s° / %s°', (string)$b['lat'], (string)$b['lon'])];
@@ -1645,9 +1672,10 @@ class PVPrognose extends IPSModule
      * zurück). Wird die Liste dadurch nicht länger, passiert nichts. Ein bereits offenes Konfigurationsformular zeigt danach noch
      * den alten Stand: es muss OHNE Speichern geschlossen und neu geöffnet werden.
      */
-    public function WizardApply(float $ac): string
+    public function WizardApply(float $ac = -1.0): string
     {
         $b = $this->wizardBuffer();
+        if ($ac < 0.0) { $ac = (float)($b['ac'] ?? 0.0); }   // der Assistent ruft ohne Wert auf: er steht im Zwischenspeicher
         $saved = $this->savedGeneratorRows();
         $rows = $saved;
         foreach ($b['rows'] as $r) { $rows[] = $this->wizardRow($r); }
@@ -1831,13 +1859,16 @@ class PVPrognose extends IPSModule
                 'name' => 'ac',
                 'caption' => 'Inverter power',
                 'items' => 'return PVF_WizardAcItems($id);',
+                // Die Wechselrichterleistung wird auf dieser Seite im Zwischenspeicher abgelegt: Felder von Seiten, deren Felder per Skript gebaut werden,
+                // kennt das Skript einer späteren Seite nicht (30.11.2026: „Undefined variable $WizardAC“ beim „OK“ der Zusammenfassung)
+                'validate' => 'return PVF_WizardAcCheck($id, $WizardAC);',
                 'nextPage' => 'summary',
             ],
             [
                 'name' => 'summary',
                 'caption' => 'Summary',
-                'items' => 'return PVF_WizardSummaryItems($id, $WizardAC);',
-                'onConfirm' => 'echo PVF_WizardApply($id, $WizardAC);',
+                'items' => 'return PVF_WizardSummaryItems($id);',
+                'onConfirm' => 'echo PVF_WizardApply($id);',
                 'nextPage' => -1,
             ],
         ];
