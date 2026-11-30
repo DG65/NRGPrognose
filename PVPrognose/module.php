@@ -1060,15 +1060,11 @@ class PVPrognose extends IPSModule
     }
 
     /**
-     * Testnaht des Prüfstands (Netzwerk). Liefert die Zeilen („Data“) der Photovoltaikeinheiten der Postleitzahl mit
-     * Bruttoleistung zwischen $lo und $hi (kWp, ausschließlich), oder null, wenn das Register nicht antwortet.
-     * Die Postleitzahl wird bewusst nicht protokolliert.
+     * Testnaht des Prüfstands (Netzwerk): ein Abruf beim Register. Liefert den Antworttext oder null bei Verbindungsfehler/HTTP-Fehler.
+     * Die Adresse enthält die Postleitzahl und wird nicht protokolliert.
      */
-    protected function mastrQuery(string $plz, float $lo, float $hi): ?array
+    protected function mastrHttp(string $url): ?string
     {
-        $filter = "Postleitzahl~eq~'" . $plz . "'~and~Energieträger~eq~'2495'~and~Bruttoleistung der Einheit~gt~" . $this->mastrNum($lo)
-            . '~and~Bruttoleistung der Einheit~lt~' . $this->mastrNum($hi);
-        $url = self::MASTR_URL . '?' . http_build_query(['sort' => '', 'page' => 1, 'pageSize' => 200, 'group' => '', 'filter' => $filter]);
         $ch = curl_init($url);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
@@ -1077,10 +1073,45 @@ class PVPrognose extends IPSModule
         $body = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
-        if ($body === false || $code >= 400) { return null; }
-        $j = json_decode((string)$body, true);
-        if (!is_array($j) || !empty($j['Error']) || !isset($j['Data']) || !is_array($j['Data'])) { return null; }
-        return $j['Data'];
+        return ($body === false || $code >= 400) ? null : (string)$body;
+    }
+
+    /**
+     * Liefert die Zeilen („Data“) der Photovoltaikeinheiten der Postleitzahl mit Bruttoleistung zwischen $lo und $hi (kWp,
+     * ausschließlich), oder null, wenn das Register nicht antwortet. Die Firewall des Registers weist manche Zahlenwerte im Filter
+     * ab (30.11.2026: „8.996“ und „9.364“ wurden mit „Request Rejected“ und HTTP 200 abgelehnt, „8.99“ und „9.37“ nicht) – dann
+     * wird mit anders gerundeten Grenzen (zwei, eine, vier, keine Nachkommastelle, immer nach außen) wiederholt und das Ergebnis
+     * auf das gewünschte Fenster zurückgeschnitten. Die Postleitzahl wird nicht protokolliert.
+     */
+    protected function mastrQuery(string $plz, float $lo, float $hi): ?array
+    {
+        $bounds = [
+            [round($lo, 3), round($hi, 3)],
+            [floor($lo * 100) / 100, ceil($hi * 100) / 100],
+            [floor($lo * 10) / 10, ceil($hi * 10) / 10],
+            [round($lo, 4), round($hi, 4)],
+            [floor($lo), ceil($hi)],
+        ];
+        $tried = [];
+        foreach ($bounds as $bd) {
+            $key = $this->mastrNum($bd[0]) . '|' . $this->mastrNum($bd[1]);
+            if (isset($tried[$key])) { continue; }
+            $tried[$key] = true;
+            $filter = "Postleitzahl~eq~'" . $plz . "'~and~Energieträger~eq~'2495'~and~Bruttoleistung der Einheit~gt~" . $this->mastrNum((float)$bd[0])
+                . '~and~Bruttoleistung der Einheit~lt~' . $this->mastrNum((float)$bd[1]);
+            $url = self::MASTR_URL . '?' . http_build_query(['sort' => '', 'page' => 1, 'pageSize' => 200, 'group' => '', 'filter' => $filter]);
+            $body = $this->mastrHttp($url);
+            if ($body === null) { return null; }   // Netz/HTTP-Fehler: weitere Versuche helfen nicht
+            $j = json_decode($body, true);
+            if (!is_array($j) || !isset($j['Data']) || !is_array($j['Data']) || !empty($j['Error'])) { continue; }   // abgewiesen: andere Rundung
+            $out = [];
+            foreach ($j['Data'] as $r) {
+                $k = is_array($r) ? (float)($r['Bruttoleistung'] ?? 0) : 0.0;
+                if ($k > $lo && $k < $hi) { $out[] = $r; }
+            }
+            return $out;
+        }
+        return null;
     }
 
     /**
