@@ -490,7 +490,14 @@
       "⚠️ The power must be between 0 and 20000 kWp (0 = unknown: all plants near the location are listed).": "⚠️ Die Leistung muss zwischen 0 und 20000 kWp liegen (0 = unbekannt: alle Anlagen in der Nähe des Standorts werden aufgelistet).",
       "ℹ️ No register lookup was made. Click “Next” to enter the values by hand.": "ℹ️ Es wurde nicht im Register gesucht. Klicke auf „Weiter“, um die Werte selbst einzutragen.",
       "⚠️ Please enter the inverter power as a number between 0 and 1000000 kW (0 = no limit).": "⚠️ Bitte gib die Wechselrichterleistung als Zahl zwischen 0 und 1000000 kW ein (0 = keine Begrenzung).",
-      "ℹ️ Only plants with exactly your power are shown; %d more plant(s) with a similar power are hidden. If yours is not among them, go back and change the power slightly.": "ℹ️ Gezeigt werden nur Anlagen mit genau deiner Leistung; %d weitere Anlage(n) mit ähnlicher Leistung sind ausgeblendet. Ist deine nicht dabei, gehe zurück und ändere die Leistung etwas."
+      "ℹ️ Only plants with exactly your power are shown; %d more plant(s) with a similar power are hidden. If yours is not among them, go back and change the power slightly.": "ℹ️ Gezeigt werden nur Anlagen mit genau deiner Leistung; %d weitere Anlage(n) mit ähnlicher Leistung sind ausgeblendet. Ist deine nicht dabei, gehe zurück und ändere die Leistung etwas.",
+      "Register: checked when the form is opened …": "Register: wird beim Öffnen des Formulars geprüft …",
+      "power: your generators add up to %s kWp, the register entry has %s kWp": "Leistung: deine Generatoren ergeben %s kWp, im Registereintrag stehen %s kWp",
+      "modules: %d entered, %d in the register": "Module: %d eingetragen, %d im Register",
+      "direction: the register says %s, your generators point about %s° (0° = south)": "Ausrichtung: das Register sagt %s, deine Generatoren zeigen etwa %s° (0° = Süd)",
+      "tilt: the register says %s, your generators have about %s°": "Neigung: das Register sagt %s, deine Generatoren haben etwa %s°",
+      "✅ Register: your generators match the register entry taken over on %s (%s kWp).": "✅ Register: deine Generatoren passen zum Registereintrag, den du am %s übernommen hast (%s kWp).",
+      "ℹ️ Register: your entries differ from the register entry taken over on %s – %s. This is only a hint: the register can be outdated or wrong, and a changed plant is a good reason for a difference.": "ℹ️ Register: deine Eintragungen weichen vom Registereintrag ab, den du am %s übernommen hast – %s. Das ist nur ein Hinweis: Das Register kann veraltet oder falsch sein, und eine veränderte Anlage ist ein guter Grund für eine Abweichung."
     }
   }
 }

@@ -498,6 +498,11 @@
                 },
                 {
                     "type": "Label",
+                    "name": "ConnStatusRegister",
+                    "caption": "Register: checked when the form is opened …"
+                },
+                {
+                    "type": "Label",
                     "name": "ConnStatusAzimuth",
                     "caption": "Azimuth: checked when the form is opened …"
                 },

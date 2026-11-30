@@ -182,6 +182,10 @@ Im Einrichtungsassistenten (ab Symcon 9.1) gibt es nach dem Standort die optiona
 - **Ausfall:** Die Register haben für diesen Zweck keine offiziellen Schnittstellen; der Assistent nutzt die Schnittstellen ihrer Weboberflächen. Sie können sich ändern oder ausfallen. Dann steht eine Hinweiszeile auf der Generatorseite, und du trägst die Werte wie bisher selbst ein.
 - **Mehrere Standorte:** Jede Instanz hat ihren eigenen Assistenten und ihre eigene Suche. Zwei Anlagen an zwei Standorten legst du als zwei Instanzen an.
 
+### Abgleich im Formular
+
+Hast du im Assistenten eine Registeranlage übernommen, vergleicht eine Zeile unter der Wechselrichterleistung deine Generatoren mit dem Registereintrag: die Summe der kWp, die Modulzahl (wenn überall eingetragen) und, in Deutschland, Ausrichtung und Neigung (das Register kennt dort nur Klassen, deshalb großzügige Grenzen). ✅ heißt „passt“, ℹ️ nennt die Unterschiede. Es ist **nur ein Hinweis**: Das Register kann veraltet oder falsch sein, und eine erweiterte oder veränderte Anlage ist ein guter Grund für eine Abweichung. Nichts wird gesperrt, nichts muss abgehakt werden. Ohne übernommene Registerdaten ist die Zeile ausgeblendet.
+
 ### Registerdaten für andere Module: `PVF_GetRegisterInfo($id)`
 
 Nach dem „OK“ des Assistenten merkt sich das Modul die Registerangaben der gewählten Anlage (nicht die Nummern des Registers, nicht die Adresse, nicht die Postleitzahl). Andere Module lesen sie mit `PVF_GetRegisterInfo($id)` (rein lesend, Vertrag `PVF_CONTRACT_REGISTER` 1.0):

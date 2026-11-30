@@ -181,6 +181,10 @@ The setup assistant (from Symcon 9.1) has an optional page **“Register”** af
 - **Outage:** the registers have no official interface for this purpose; the assistant uses the interfaces of their web pages. They can change or be unavailable. Then a note appears on the generator page and you enter the values by hand as before.
 - **Several locations:** every instance has its own assistant and its own lookup. Two plants at two locations are two instances.
 
+### Comparison in the form
+
+If you took over a register plant in the assistant, a line under the inverter power compares your generators with the register entry: the sum of kWp, the number of modules (if entered everywhere) and, in Germany, direction and tilt (the register only knows classes there, hence generous limits). ✅ means “matches”, ℹ️ names the differences. It is **only a hint**: the register can be outdated or wrong, and an enlarged or changed plant is a good reason for a difference. Nothing is blocked, nothing has to be ticked off. Without taken-over register data the line is hidden.
+
 ### Register data for other modules: `PVF_GetRegisterInfo($id)`
 
 After “OK” in the assistant the module remembers the register data of the chosen plant (not the register numbers, not the address, not the postcode). Other modules read them with `PVF_GetRegisterInfo($id)` (read-only, contract `PVF_CONTRACT_REGISTER` 1.0):

@@ -400,6 +400,10 @@ class PVPrognose extends IPSModule
         if (($lines['ConnStatusACLimit'] ?? '') === '') {
             $this->patchElementByName($form['elements'], 'ConnStatusACLimit', ['visible' => false]);
         }
+        // Ohne übernommene Registerdaten gibt es nichts zu vergleichen: die Zeile bleibt ausgeblendet.
+        if (($lines['ConnStatusRegister'] ?? '') === '') {
+            $this->patchElementByName($form['elements'], 'ConnStatusRegister', ['visible' => false]);
+        }
         // Einheit kommt automatisch (🔗): Eingabefeld nicht leer stehen lassen (SUITE.md „Eingabefeld
         // ersetzen"). Die Erkennung über Größenordnung kann bei großen kW-Anlagen irren, deshalb bleibt
         // ein bewusstes Überschreiben möglich — das Feld liegt in einem eingeklappten Panel „Einheit selbst
@@ -648,6 +652,7 @@ class PVPrognose extends IPSModule
             'ConnStatusSign'    => 'signStatusLine',
             'ConnStatusAzimuth' => 'azimuthStatusLine',
             'ConnStatusACLimit' => 'acLimitStatusLine',
+            'ConnStatusRegister' => 'registerStatusLine',
             'ConnStatusSolcast' => 'solcastStatusLine',
             'ConnStatusSolcastBudget' => 'solcastBudgetStatusLine',
             'ConnStatusEms'     => 'emsStatusLine',
@@ -792,6 +797,52 @@ class PVPrognose extends IPSModule
             return $this->t('ℹ️ Azimuth: the generators face in different directions (%s).', $legend);
         }
         return $this->t('ℹ️ Azimuth: the generators face %s (about %d°; %s).', $this->azimuthDirection($mean), $deg, $legend);
+    }
+
+    /**
+     * Abgleich der eingetragenen Generatoren mit den Registerdaten, die der Einrichtungsassistent übernommen hat (Dietmar 30.11.2026:
+     * „nur als Hinweis, es soll auch Leute geben, die bewusst solche Daten verfälschen“; kein Abhaken, nichts wird gesperrt). Leer, wenn
+     * keine Registerdaten übernommen wurden oder kein Generator mit kWp eingetragen ist. Verglichen werden Leistung (Summe der kWp),
+     * Modulzahl (nur wenn bei allen Generatoren eingetragen) und, wo das Register Klassen kennt (Deutschland), Ausrichtung und Neigung.
+     */
+    private function registerStatusLine(): string
+    {
+        $ri = $this->GetRegisterInfo();
+        if (empty($ri['available'])) { return ''; }
+        $kwp = 0.0; $mod = 0; $allMod = true; $azW = 0.0; $tiltW = 0.0; $n = 0;
+        foreach ($this->pvGenerators() as $g) {
+            if ($g['kwp'] <= 0.0) { continue; }
+            $n++;
+            $kwp += $g['kwp'];
+            if ($g['modules'] > 0) { $mod += $g['modules']; } else { $allMod = false; }
+            $azW += $g['az'] * $g['kwp'];
+            $tiltW += $g['tilt'] * $g['kwp'];
+        }
+        if ($n === 0 || $kwp <= 0.0) { return ''; }
+        $diff = [];
+        $regKwp = (float)$ri['kwp'];
+        if ($regKwp > 0.0 && abs($kwp - $regKwp) > max(0.01 * $regKwp, 0.05)) {
+            $diff[] = $this->t('power: your generators add up to %s kWp, the register entry has %s kWp', $this->shortNumber($kwp), $this->shortNumber($regKwp));
+        }
+        if ((int)$ri['modules'] > 0 && $allMod && $mod !== (int)$ri['modules']) {
+            $diff[] = $this->t('modules: %d entered, %d in the register', $mod, (int)$ri['modules']);
+        }
+        // Ausrichtung und Neigung: das deutsche Register nennt nur Klassen, die Mitte der Klasse ist grob; deshalb großzügige Grenzen
+        if (($ri['source'] ?? '') === 'mastr') {
+            $azAvg = $azW / $kwp;
+            if ($ri['azimuth'] !== null && abs($azAvg - (float)$ri['azimuth']) > 60.0) {
+                $diff[] = $this->t('direction: the register says %s, your generators point about %s° (0° = south)', (string)$ri['azimuthClass'], (string)round($azAvg));
+            }
+            $tiltAvg = $tiltW / $kwp;
+            if (preg_match('/(\d+)\s*-\s*(\d+)/u', (string)$ri['tiltClass'], $m) && ($tiltAvg < (float)$m[1] - 5.0 || $tiltAvg > (float)$m[2] + 5.0)) {
+                $diff[] = $this->t('tilt: the register says %s, your generators have about %s°', (string)$ri['tiltClass'], (string)round($tiltAvg));
+            }
+        }
+        $date = ((int)$ri['fetched'] > 0) ? date('d.m.Y', (int)$ri['fetched']) : '';
+        if (count($diff) === 0) {
+            return $this->t('✅ Register: your generators match the register entry taken over on %s (%s kWp).', $date, $this->shortNumber($regKwp));
+        }
+        return $this->t('ℹ️ Register: your entries differ from the register entry taken over on %s – %s. This is only a hint: the register can be outdated or wrong, and a changed plant is a good reason for a difference.', $date, implode('; ', $diff));
     }
 
     /**
