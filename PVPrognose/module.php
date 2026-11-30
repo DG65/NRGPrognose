@@ -378,11 +378,16 @@ class PVPrognose extends IPSModule
             foreach ($form['elements'] as &$pel) {
                 if (($pel['type'] ?? '') === 'ExpansionPanel' && ($pel['name'] ?? '') === 'PanelGeneratoren') {
                     if ($this->hasGeneratorBackup()) { array_unshift($pel['items'], $this->restoreButton()); }
-                    if ($this->wizardAvailable()) { array_unshift($pel['items'], $this->setupWizard()); }
+                    if ($this->wizardAvailable()) {
+                        array_unshift($pel['items'], ['type' => 'Button', 'name' => 'SetupWizardButton', 'caption' => 'Setup assistant: add generators', 'onClick' => 'PVF_WizardOpen($id);']);
+                    }
                     break;
                 }
             }
             unset($pel);
+            // Das Fenster des Assistenten: öffnet sich beim Öffnen des Formulars von selbst, solange noch kein Generator gespeichert ist
+            // (neue Instanz); sonst mit dem Knopf. Wie in der Verschattung ein PopupAlert (Dietmar 30.11.2026).
+            if ($this->wizardAvailable()) { $form['elements'][] = $this->setupWizard(); }
         }
 
         // Verbund-Verbindungen live sichtbar machen (SUITE.md „Formular-Konvention",
@@ -929,7 +934,8 @@ class PVPrognose extends IPSModule
         $b = json_decode((string)$this->ReadAttributeString('PVF_WizardBuffer'), true);
         $b = is_array($b) ? $b : [];
         return ['lat' => $b['lat'] ?? null, 'lon' => $b['lon'] ?? null, 'rows' => (isset($b['rows']) && is_array($b['rows'])) ? $b['rows'] : [],
-            'reg' => (isset($b['reg']) && is_array($b['reg'])) ? $b['reg'] : ['status' => 'none', 'cands' => [], 'chosen' => null]];
+            'reg' => (isset($b['reg']) && is_array($b['reg'])) ? $b['reg'] : ['status' => 'none', 'cands' => [], 'chosen' => null],
+            'plzAuto' => (isset($b['plzAuto']) && is_array($b['plzAuto'])) ? $b['plzAuto'] : null];
     }
 
     private function wizardSave(array $b): void
@@ -1065,6 +1071,11 @@ class PVPrognose extends IPSModule
      */
     protected function mastrHttp(string $url): ?string
     {
+        return $this->plainGet($url);
+    }
+
+    private function plainGet(string $url): ?string
+    {
         $ch = curl_init($url);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
@@ -1074,6 +1085,60 @@ class PVPrognose extends IPSModule
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
         return ($body === false || $code >= 400) ? null : (string)$body;
+    }
+
+    /** Testnaht des Prüfstands (Netzwerk): ein Abruf beim Geocoding-Dienst. Die Adresse enthält die Koordinaten und wird nicht protokolliert. */
+    protected function geoHttp(string $url): ?string
+    {
+        return $this->plainGet($url);
+    }
+
+    /**
+     * Postleitzahl zu Koordinaten (Umkehrsuche des Geocoding-Dienstes Photon von komoot, OpenStreetMap-Daten, ohne Schlüssel),
+     * nur Deutschland. Null, wenn der Dienst nicht antwortet, nichts findet oder der Punkt nicht in Deutschland liegt.
+     * Gesendet werden nur die Koordinaten; nichts wird protokolliert.
+     */
+    protected function geocodePostcode(float $lat, float $lon): ?string
+    {
+        $body = $this->geoHttp('https://photon.komoot.io/reverse?' . http_build_query(['lat' => sprintf('%.6F', $lat), 'lon' => sprintf('%.6F', $lon), 'limit' => 1]));
+        $j = ($body === null) ? null : json_decode($body, true);
+        $pr = (is_array($j) && isset($j['features'][0]['properties']) && is_array($j['features'][0]['properties'])) ? $j['features'][0]['properties'] : null;
+        if ($pr === null) { return null; }
+        $cc = strtoupper((string)($pr['countrycode'] ?? ''));
+        if ($cc !== '' && $cc !== 'DE') { return null; }
+        return preg_match('/\b(\d{5})\b/', (string)($pr['postcode'] ?? ''), $m) ? $m[1] : null;
+    }
+
+    /**
+     * Postleitzahl für die Suche im deutschen Register: die eingegebene, sonst die aus dem Standort von Seite 1 ermittelte (einmal je
+     * Standort zwischengespeichert, ein Misserfolg wird nicht gemerkt, damit ein erneutes „Weiter“ es noch einmal versucht).
+     */
+    private function registerPostcode(string $plz): ?string
+    {
+        $plz = trim($plz);
+        if ($plz !== '') { return $plz; }
+        $b = $this->wizardBuffer();
+        if ($b['lat'] === null || $b['lon'] === null) { return null; }
+        $key = sprintf('%.5F,%.5F', (float)$b['lat'], (float)$b['lon']);
+        if (is_array($b['plzAuto']) && ($b['plzAuto']['key'] ?? '') === $key && preg_match('/^\d{5}$/', (string)($b['plzAuto']['plz'] ?? ''))) { return (string)$b['plzAuto']['plz']; }
+        $res = $this->geocodePostcode((float)$b['lat'], (float)$b['lon']);
+        if ($res === null) { return null; }
+        $b['plzAuto'] = ['key' => $key, 'plz' => $res];
+        $this->wizardSave($b);
+        return $res;
+    }
+
+    /**
+     * Testnaht des Prüfstands (Netzwerk): genau eine Einheit nach ihrer MaStR-Nummer (SEE…), ohne Postleitzahl und Leistung. Null, wenn das
+     * Register nicht antwortet oder die Anfrage abweist. Die Nummer wird nicht protokolliert.
+     */
+    protected function mastrQueryUnit(string $see): ?array
+    {
+        $url = self::MASTR_URL . '?' . http_build_query(['sort' => '', 'page' => 1, 'pageSize' => 10, 'group' => '', 'filter' => "MaStR-Nr. der Einheit~eq~'" . $see . "'"]);
+        $body = $this->mastrHttp($url);
+        $j = ($body === null) ? null : json_decode($body, true);
+        if (!is_array($j) || !isset($j['Data']) || !is_array($j['Data']) || !empty($j['Error'])) { return null; }
+        return $j['Data'];
     }
 
     /**
@@ -1287,13 +1352,14 @@ class PVPrognose extends IPSModule
         $b = $this->wizardBuffer();
         $country = $this->registerCountryDefault($b['lat'], $b['lon']);
         return [
-        ['type' => 'Label', 'caption' => 'Optional: the module can look up your plant in a public register and propose the number of modules, the direction and the tilt. Germany: Marktstammdatenregister of the Bundesnetzagentur; with “Next” the postcode and the approximate power are sent to marktstammdatenregister.de. Switzerland: register of the Federal Office of Energy (BFE); with “Next” the coordinates of the location from the first page and the approximate power are sent to api3.geo.admin.ch. Other countries have no such register. Leave the fields empty to skip this step.'],
+        ['type' => 'Label', 'caption' => 'Optional: the module can look up your plant in a public register and propose the number of modules, the direction and the tilt. Germany: Marktstammdatenregister of the Bundesnetzagentur; with “Next” the postcode and the approximate power are sent to marktstammdatenregister.de. Switzerland: register of the Federal Office of Energy (BFE); with “Next” the coordinates of the location from the first page and the approximate power are sent to api3.geo.admin.ch. Other countries have no such register. In Germany you can leave the postcode empty: then it is determined from the location, and the coordinates of the location go to the geocoding service photon.komoot.io (OpenStreetMap data). In Germany the plant is found exactly with its MaStR number of the unit (SEE followed by 12 digits, from your registration in the Marktstammdatenregister): then postcode and power are not needed, and the number goes to marktstammdatenregister.de. In Switzerland the power is optional: without it all plants near the location are listed. In Germany leave the fields empty, or choose “No lookup”, to skip this step.'],
         ['type' => 'Select', 'name' => 'WizardRegCountry', 'caption' => 'Country', 'width' => '460px', 'value' => $country, 'options' => [
             ['caption' => 'Germany (Marktstammdatenregister)', 'value' => 0],
             ['caption' => 'Switzerland (register of the BFE)', 'value' => 1],
-            ['caption' => 'Other country (no register)', 'value' => 2],
+            ['caption' => 'No lookup (enter by hand)', 'value' => 2],
         ]],
-        ['type' => 'ValidationTextBox', 'name' => 'WizardRegPlz', 'caption' => 'Postcode (Germany only)', 'value' => ''],
+        ['type' => 'ValidationTextBox', 'name' => 'WizardRegMastr', 'caption' => 'MaStR number of the unit (optional)', 'value' => ''],
+            ['type' => 'ValidationTextBox', 'name' => 'WizardRegPlz', 'caption' => 'Postcode (Germany, optional)', 'value' => ''],
         ['type' => 'NumberSpinner', 'name' => 'WizardRegKwp', 'caption' => 'Power of the plant (kWp)', 'digits' => 2, 'minimum' => 0, 'maximum' => 20000, 'suffix' => ' kWp', 'value' => 0],
         ['type' => 'NumberSpinner', 'name' => 'WizardRegModules', 'caption' => 'Number of modules (optional)', 'digits' => 0, 'minimum' => 0, 'maximum' => 100000, 'value' => 0],
         ['type' => 'NumberSpinner', 'name' => 'WizardRegYear', 'caption' => 'Year of commissioning (optional)', 'digits' => 0, 'minimum' => 0, 'maximum' => 2100, 'value' => 0],
@@ -1301,45 +1367,73 @@ class PVPrognose extends IPSModule
         ];
     }
 
-    /** Seite „Register“: '' = in Ordnung (Leistung leer bzw. „anderes Land“ = Seite überspringen), sonst die Fehlermeldung. */
-    public function WizardRegisterValidate(int $country, string $plz, float $kwp, float $modules, float $year): string
+    /**
+     * Seite „Register“: '' = in Ordnung, sonst die Fehlermeldung. Deutschland: leere Felder = Seite überspringen; mit MaStR-Nummer
+     * der Einheit (SEE + 12 Ziffern) genügt diese allein; sonst Postleitzahl (leer = aus dem Standort) und Leistung. Schweiz: die
+     * Leistung ist freiwillig. „Keine Suche“ (2) überspringt die Seite.
+     */
+    public function WizardRegisterValidate(int $country, string $plz, float $kwp, float $modules, float $year, string $mastr = ''): string
     {
         if ($country !== 0 && $country !== 1) { return ''; }
         $plz = trim($plz);
+        $mastr = strtoupper(trim($mastr));
         if ($country === 1) {
-            if ($kwp <= 0.0 && $plz === '') { return ''; }
-        } elseif ($plz === '' && $kwp <= 0.0) {
+            if (!is_finite($kwp) || $kwp < 0.0 || $kwp > 20000.0) { return $this->t('⚠️ The power must be between 0 and 20000 kWp (0 = unknown: all plants near the location are listed).'); }
+            if (!is_finite($year) || ($year != 0.0 && ($year < 1990.0 || $year > 2100.0))) { return $this->t('⚠️ The year of commissioning is optional (0 = unknown), otherwise for example 2014.'); }
             return '';
         }
-        if ($country === 0 && !preg_match('/^\d{5}$/', $plz)) { return $this->t('⚠️ Please enter the 5-digit postcode (or leave the postcode and the power empty to skip this step).'); }
+        if ($mastr !== '') {
+            return preg_match('/^SEE\d{12}$/', $mastr) ? '' : $this->t('⚠️ Please enter the MaStR number of the unit as SEE followed by 12 digits (for example SEE912345678901), or leave the field empty.');
+        }
+        if ($plz === '' && $kwp <= 0.0) { return ''; }
+        if ($plz !== '' && !preg_match('/^\d{5}$/', $plz)) { return $this->t('⚠️ Please enter the 5-digit postcode (or leave the postcode and the power empty to skip this step).'); }
         if (!is_finite($kwp) || $kwp <= 0.0 || $kwp > 20000.0) { return $this->t('⚠️ Please enter the power of the plant in kWp (or leave the postcode and the power empty to skip this step).'); }
         if (!is_finite($modules) || $modules < 0.0 || $modules > 100000.0) { return $this->t('⚠️ The number of modules is optional (0 = unknown).'); }
         if (!is_finite($year) || ($year != 0.0 && ($year < 1990.0 || $year > 2100.0))) { return $this->t('⚠️ The year of commissioning is optional (0 = unknown), otherwise for example 2014.'); }
+        // Deutschland ohne eingegebene Postleitzahl: sie wird aus dem Standort von Seite 1 ermittelt; geht das nicht, bleibt der Nutzer auf dieser Seite
+        if ($plz === '' && $this->registerPostcode('') === null) {
+            return $this->t('⚠️ The postcode could not be determined from the location (the service did not answer or the location is not in Germany). Please enter the postcode.');
+        }
         return '';
     }
 
-    /** Seite „Register“, „Weiter“: fragt das Register (nur bei ausgefüllten Feldern) und legt die Treffer im Zwischenspeicher ab. */
-    public function WizardRegisterLookup(int $country, string $plz, float $kwp, float $modules, float $year): void
+    /** Seite „Register“, „Weiter“: fragt das Register (nur bei ausgefüllten Feldern, in der Schweiz bei gewähltem Land) und legt die Treffer im Zwischenspeicher ab. */
+    public function WizardRegisterLookup(int $country, string $plz, float $kwp, float $modules, float $year, string $mastr = ''): void
     {
         $b = $this->wizardBuffer();
         $plz = trim($plz);
+        $mastr = strtoupper(trim($mastr));
         $b['reg'] = ['status' => 'none', 'cands' => [], 'chosen' => null, 'more' => false, 'country' => $country];
-        $searching = ($country === 0 && $plz !== '' && $kwp > 0.0) || ($country === 1 && $kwp > 0.0);
-        if ($searching && $this->WizardRegisterValidate($country, $plz, $kwp, $modules, $year) === '') {
+        $byNumber = ($country === 0 && $mastr !== '');
+        $searching = $country === 1 || ($country === 0 && ($byNumber || $kwp > 0.0));
+        if ($searching && $this->WizardRegisterValidate($country, $plz, $kwp, $modules, $year, $mastr) === '') {
             $c = [];
             $failed = false;
             if ($country === 1) {
-                // Schweiz: Anlagen in der Nähe des Standorts von Seite 1 (kein Postleitzahlfeld)
+                // Schweiz: Anlagen in der Nähe des Standorts von Seite 1 (kein Postleitzahlfeld); Leistung und Jahr nur, wenn angegeben
                 $rows = ($b['lat'] !== null && $b['lon'] !== null) ? $this->swissQuery((float)$b['lat'], (float)$b['lon']) : null;
                 if ($rows === null) { $failed = true; }
                 foreach ($rows ?? [] as $r) {
                     if (!is_array($r)) { continue; }
                     $e = $this->registerEntrySwiss($r);
-                    if ($e === null || abs($e['kwp'] - $kwp) > max(0.10 * $kwp, 0.2)) { continue; }
+                    if ($e === null || ($kwp > 0.0 && abs($e['kwp'] - $kwp) > max(0.10 * $kwp, 0.2))) { continue; }
                     if ($year > 0.0 && $e['year'] !== (int)round($year)) { continue; }
                     $c[] = $e;
                 }
+            } elseif ($byNumber) {
+                // Deutschland mit MaStR-Nummer der Einheit: genau diese Anlage, unabhängig von Postleitzahl und Leistung
+                $rows = $this->mastrQueryUnit($mastr);
+                if ($rows === null) { $failed = true; }
+                foreach ($rows ?? [] as $r) {
+                    if (!is_array($r) || stripos((string)($r['EnergietraegerName'] ?? 'Solare'), 'Solar') === false) { continue; }
+                    $e = $this->registerEntry($r);
+                    if ($e['kwp'] > 0.0) { $c[] = $e; }
+                }
             } else {
+                $derived = ($plz === '');
+                $plz = (string)$this->registerPostcode($plz);
+                if ($derived && $plz !== '') { $b['reg']['plzDerived'] = $plz; }
+                $b = array_merge($this->wizardBuffer(), ['reg' => $b['reg']]);
                 $tol = max(0.02 * $kwp, 0.05);
                 $rows = $this->mastrQuery($plz, $kwp - $tol, $kwp + $tol);
                 if ($rows === null) { $failed = true; }
@@ -1357,13 +1451,27 @@ class PVPrognose extends IPSModule
             if ($failed) {
                 $b['reg']['status'] = 'error';
             } else {
-                usort($c, function ($x, $y) use ($kwp) { return [abs($x['kwp'] - $kwp), -$x['year']] <=> [abs($y['kwp'] - $kwp), -$y['year']]; });
+                // Nähe zur angegebenen Leistung (ohne Angabe nur das Jahr: neuere zuerst)
+                usort($c, function ($x, $y) use ($kwp) { return [$kwp > 0.0 ? abs($x['kwp'] - $kwp) : 0.0, -$x['year']] <=> [$kwp > 0.0 ? abs($y['kwp'] - $kwp) : 0.0, -$y['year']]; });
                 $b['reg']['more'] = count($c) > 10;
                 $b['reg']['cands'] = array_slice($c, 0, 10);
                 $b['reg']['status'] = count($c) > 0 ? 'ok' : 'empty';
             }
         }
         $this->wizardSave($b);
+    }
+
+    /**
+     * validate der Seite „Register“: prüft die Eingaben und sucht dann gleich (Ergebnis im Zwischenspeicher). Die Suche gehört in
+     * validate, weil dieses sicher vor dem Seitenwechsel läuft: nextPage und die Felder der Folgeseiten lesen das Ergebnis (30.11.2026:
+     * bei einer Suche in onConfirm kam keine Trefferseite, die Folgeseite sah das Ergebnis nicht rechtzeitig). '' = in Ordnung.
+     */
+    public function WizardRegisterCheck(int $country, string $plz, float $kwp, float $modules, float $year, string $mastr = ''): string
+    {
+        $err = $this->WizardRegisterValidate($country, $plz, $kwp, $modules, $year, $mastr);
+        if ($err !== '') { return $err; }
+        $this->WizardRegisterLookup($country, $plz, $kwp, $modules, $year, $mastr);
+        return '';
     }
 
     /** nextPage der Seite „Register“: mit Treffern zur Auswahl, sonst gleich zum Generator. */
@@ -1392,6 +1500,9 @@ class PVPrognose extends IPSModule
         $opts = [['caption' => $this->t('None of these, I enter the values by hand'), 'value' => 0]];
         foreach ($c as $i => $e) { $opts[] = ['caption' => $this->registerCandidateText($e), 'value' => $i + 1]; }
         $items = [['type' => 'Label', 'caption' => $this->t('In the register %d plant(s) match. Choose yours; the following pages are prefilled with it.', count($c))]];
+        if (!empty($reg['plzDerived'])) {
+            $items[] = ['type' => 'Label', 'caption' => $this->t('The search used the postcode %s, determined from your location. If that is wrong, go back and enter the postcode.', $reg['plzDerived'])];
+        }
         if (!empty($reg['more'])) {
             $items[] = ['type' => 'Label', 'caption' => $this->t('There are more matches than shown. Go back and add the number of modules or the year of commissioning to narrow the search.')];
         }
@@ -1402,14 +1513,15 @@ class PVPrognose extends IPSModule
         return $items;
     }
 
-    /** Seite „Anlage im Register“, „Weiter“: merkt sich die gewählte Anlage (0 = keine). */
-    public function WizardRegisterChoose(int $choice): void
+    /** Seite „Anlage im Register“, validate („Weiter“): merkt sich die gewählte Anlage (0 = keine); '' = in Ordnung. */
+    public function WizardRegisterChoose(int $choice): string
     {
         $b = $this->wizardBuffer();
         $c = $b['reg']['cands'] ?? [];
         $b['reg']['chosen'] = ($choice >= 1 && isset($c[$choice - 1])) ? $c[$choice - 1] : null;
         if (is_array($b['reg']['chosen'])) { $b['reg']['chosen']['storage'] = $this->registerStorage($b['reg']['chosen']); }
         $this->wizardSave($b);
+        return '';
     }
 
     /** Seite „Generator“: Felder, beim Öffnen der Seite gebaut (Vorbelegung aus dem Register nur für den ersten Generator). */
@@ -1445,6 +1557,9 @@ class PVPrognose extends IPSModule
                 $notes[] = ['type' => 'Label', 'caption' => $this->t('⚠️ The register did not answer (it is an unofficial interface and may be unavailable). Please enter the values by hand.')];
             } elseif (($reg['status'] ?? 'none') === 'empty') {
                 $notes[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ No matching plant found in the register. Please enter the values by hand.')];
+                if (!empty($reg['plzDerived'])) {
+                    $notes[] = ['type' => 'Label', 'caption' => $this->t('The search used the postcode %s, determined from your location. If that is wrong, go back and enter the postcode.', $reg['plzDerived'])];
+                }
             }
         }
         return array_merge($notes, [
@@ -1693,8 +1808,8 @@ class PVPrognose extends IPSModule
                 'name' => 'register',
                 'caption' => 'Register (optional)',
                 'items' => 'return PVF_WizardRegisterFormItems($id);',
-                'validate' => 'return PVF_WizardRegisterValidate($id, $WizardRegCountry, $WizardRegPlz, $WizardRegKwp, $WizardRegModules, $WizardRegYear);',
-                'onConfirm' => 'PVF_WizardRegisterLookup($id, $WizardRegCountry, $WizardRegPlz, $WizardRegKwp, $WizardRegModules, $WizardRegYear);',
+                // Prüfen UND suchen in einem Schritt (validate läuft sicher vor dem Seitenwechsel; die Reihenfolge von onConfirm und nextPage ist nicht gesichert)
+                'validate' => 'return PVF_WizardRegisterCheck($id, $WizardRegCountry, $WizardRegPlz, $WizardRegKwp, $WizardRegModules, $WizardRegYear, $WizardRegMastr);',
                 'onUndo' => $nothing,
                 'nextPage' => 'return PVF_WizardRegisterNext($id);',
             ],
@@ -1702,7 +1817,7 @@ class PVPrognose extends IPSModule
                 'name' => 'pick',
                 'caption' => 'Plant in the register',
                 'items' => 'return PVF_WizardRegisterItems($id);',
-                'onConfirm' => 'PVF_WizardRegisterChoose($id, $WizardRegChoice);',
+                'validate' => 'return PVF_WizardRegisterChoose($id, $WizardRegChoice);',
                 'onUndo' => $nothing,
                 'nextPage' => 'generator',
             ],
@@ -1730,14 +1845,23 @@ class PVPrognose extends IPSModule
                 'nextPage' => -1,
             ],
         ];
+        // Neue Instanz (noch kein Generator gespeichert): das Fenster öffnet sich von selbst, der Zwischenspeicher beginnt leer
+        $open = count($this->savedGeneratorRows()) === 0;
+        if ($open) { $this->WizardStart(); }
         return [
-            'type' => 'PopupButton',
-            'name' => 'SetupWizardButton',
-            'caption' => 'Setup assistant: add generators',
-            'width' => '460px',
-            'onClick' => 'PVF_WizardStart($id);',
-            'popup' => ['caption' => 'Setup assistant', 'closeCaption' => $this->t('Cancel'), 'pages' => $pages],
+            'type' => 'PopupAlert',
+            'name' => 'SetupWizard',
+            'visible' => $open,
+            'popup' => ['caption' => 'Setup assistant', 'width' => '960px', 'closeCaption' => $this->t('Cancel'), 'initialPage' => 'location', 'pages' => $pages],
         ];
+    }
+
+    /** Der Knopf „Einrichtungsassistent“: Zwischenspeicher leeren und das Fenster öffnen. */
+    public function WizardOpen(): void
+    {
+        $this->WizardStart();
+        $this->UpdateFormField('SetupWizard', 'popup.initialPage', 'location');
+        $this->UpdateFormField('SetupWizard', 'visible', true);
     }
 
     /**

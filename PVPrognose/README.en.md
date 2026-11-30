@@ -164,18 +164,19 @@ With “OK” the generators are **appended to the saved list and saved at once*
 
 ## Register lookup in the setup assistant
 
-The setup assistant (from Symcon 9.1) has an optional page **“Register”** after the location. It looks up your plant in a **public register** and prefills the following pages. You choose the **country** (proposed from the location) and enter the power of the plant in kWp and, if you like, the year of commissioning. Leave the fields empty to skip the page.
+The setup assistant (from Symcon 9.1) has an optional page **“Register”** after the location. It looks up your plant in a **public register** and prefills the following pages. You choose the **country** (proposed from the location). In **Germany** the **MaStR number of the unit** (SEE followed by 12 digits, from your registration in the Marktstammdatenregister) is enough: it finds exactly your plant, without you having to know postcode or power. Without the number you enter the power of the plant in kWp (the postcode is optional and otherwise determined from the location) and, if you like, the number of modules and the year of commissioning. In **Switzerland** you need not enter anything: the plants near the location are listed (with power and year the list gets shorter). If you leave all fields empty in Germany or choose “No lookup”, the page is skipped.
 
 | | Germany | Switzerland |
 |---|---|---|
 | Register | Marktstammdatenregister of the Bundesnetzagentur | Electricity production plants of the Federal Office of Energy (BFE) |
-| Input | postcode, power; optionally number of modules and year | power; optionally year (the location comes from the first page) |
-| Sent | postcode and power to `marktstammdatenregister.de` | coordinates of the location and power to `api3.geo.admin.ch` |
+| Input | MaStR number of the unit, or power (postcode optional, otherwise from the location); optionally number of modules and year | nothing needed (the location comes from the first page); optionally power and year |
+| Sent | MaStR number, or postcode and power, to `marktstammdatenregister.de`; without an entered postcode additionally the coordinates of the location to the geocoding service `photon.komoot.io` (OpenStreetMap data) | coordinates of the location (and power, if entered) to `api3.geo.admin.ch` |
 | Provides | power, number of modules, net nominal power (inverter), commissioning, **class** of direction and tilt; storages of the same operator | power, commissioning, tilt and direction **per roof area** as exact values; no number of modules, no storages |
 | Privacy | private plants anonymized (no address, no name) | the address is in the register but is not taken over |
 
 - **Sent** only on “Next” with filled fields; the page says beforehand what is sent. Nothing is logged.
 - **Prefill:** the assistant proposes number of modules, power of one module (kWp divided by number of modules), tilt and direction (Germany: middle of the class; Switzerland: first roof area) and the inverter power (net nominal power). **Please check everything on your roof and on the data sheet.** If a plant in Switzerland has several roof areas, add one generator for each.
+- **Why in Germany the power or the number is needed:** private plants are anonymized in the register (no address, no coordinates); the postcode alone narrows down to about 1900 plants. One known property (approximate power) or the number of the unit makes the plant unique.
 - **Other countries (for example Austria):** there is no comparable public register of single plants; the assistant works by hand. PVGIS and Open-Meteo still cover these countries.
 - **Outage:** the registers have no official interface for this purpose; the assistant uses the interfaces of their web pages. They can change or be unavailable. Then a note appears on the generator page and you enter the values by hand as before.
 - **Several locations:** every instance has its own assistant and its own lookup. Two plants at two locations are two instances.
