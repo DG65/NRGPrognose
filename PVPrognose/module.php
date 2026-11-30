@@ -2066,8 +2066,14 @@ class PVPrognose extends IPSModule
             'https://re.jrc.ec.europa.eu/api/v5_3/PVcalc?lat=%s&lon=%s&peakpower=%s&loss=14&usehorizon=1&outputformat=json&%s',
             rawurlencode((string)round($lat, 6)), rawurlencode((string)round($lon, 6)), rawurlencode((string)round($kwp, 3)), $orientation
         );
-        $code = 0;
-        $j = $this->httpGetJson($url, [], $code);
+        // PVGIS setzt die Verbindung bei Last gelegentlich zurück (30.11.2026 auf Dietmars Server: zwei Abrufe „Recv failure: Verbindung zurückgesetzt“,
+        // der dritte ging): bis zu drei Versuche mit kurzer Pause, bevor „PVGIS hat nicht geantwortet“ gemeldet wird.
+        $j = null;
+        for ($try = 0; $try < 3 && !is_array($j); $try++) {
+            if ($try > 0) { usleep(700000); }
+            $code = 0;
+            $j = $this->httpGetJson($url, [], $code);
+        }
         if (!is_array($j)) { return null; }
         $e = $j['outputs']['totals']['fixed']['E_y'] ?? null;
         if (!is_numeric($e)) { return null; }
