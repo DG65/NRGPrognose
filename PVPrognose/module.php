@@ -1554,10 +1554,11 @@ class PVPrognose extends IPSModule
                 if ($derived && $plz !== '') { $b['reg']['plzDerived'] = $plz; }
                 $b = array_merge($this->wizardBuffer(), ['reg' => $b['reg']]);
                 // Wer die Leistung nur ungefähr kennt: gefunden wird zuerst mit ±2 %, bei keinem Treffer mit ±10 %, dann ±25 % (die Trefferseite sagt es)
-                $tolSteps = $kwp > 0.0 ? [0.02, 0.10, 0.25] : [0.0];
+                // Ist die Inbetriebnahme bekannt, grenzt sie schon ein: gleich ±25 % (sortiert nach Nähe), sonst stufenweise
+                $tolSteps = $kwp > 0.0 ? ($rng !== [] ? [0.25] : [0.03, 0.10, 0.25]) : [0.0];
                 foreach ($tolSteps as $step => $tp) {
                     $c = [];
-                    $tol = max($tp * $kwp, 0.05);
+                    $tol = max($tp * $kwp, 0.05) + 0.0005;   // das Register vergleicht ausschließlich: die Grenze selbst (genau eine Anlage mit dieser Leistung) soll mit dazugehören
                     $rows = $this->mastrQuery($plz, $kwp > 0.0 ? $kwp - $tol : null, $kwp > 0.0 ? $kwp + $tol : null, $rng);
                     if ($rows === null) { $failed = true; break; }
                     foreach ($rows as $r) {
@@ -1571,7 +1572,7 @@ class PVPrognose extends IPSModule
                         $c[] = $e;
                     }
                     if (count($c) > 0) {
-                        if ($step > 0) { $b['reg']['widened'] = (int)round($tp * 100); }
+                        if ($step > 0 && $rng === []) { $b['reg']['widened'] = (int)round($tp * 100); }
                         break;
                     }
                 }
@@ -1588,16 +1589,8 @@ class PVPrognose extends IPSModule
                     $c = $near;
                 }
             }
-            // Stimmt die angegebene Leistung bei einem Teil der Treffer (fast) genau, sind nur diese gemeint: private Anlagen sind im Register
-            // anonym, die Leistung ist das beste Merkmal. Die Übrigen im Fenster werden gezählt und genannt, nicht gezeigt. Sonst gilt das Fenster.
-            if (!$failed && $kwp > 0.0 && !$byNumber) {
-                $tolExact = max(0.005 * $kwp, 0.01);
-                $exact = array_values(array_filter($c, function ($e) use ($kwp, $tolExact) { return abs($e['kwp'] - $kwp) <= $tolExact; }));
-                if (count($exact) > 0 && count($exact) < count($c)) {
-                    $b['reg']['hidden'] = count($c) - count($exact);
-                    $c = $exact;
-                }
-            }
+            // Die Leistung blendet nichts aus: wer sie nur ungefähr kennt, würde die eigene Anlage sonst hinter einer fremden mit zufällig genau
+            // dieser Leistung verlieren (Fund Dietmar 01.12.2026). Die Treffer sind nach Nähe zur Leistung sortiert, die genauesten stehen oben.
             if ($failed) {
                 $b['reg']['status'] = 'error';
             } else {
@@ -1661,7 +1654,7 @@ class PVPrognose extends IPSModule
                 $items[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ No plant matched your power closely, so the search was widened to ±%d %%. Please check the power of the plants below.', (int)$reg['widened'])];
             }
             if (!empty($reg['hidden'])) {
-                $items[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ Only plants with exactly your power are shown; %d more plant(s) with a similar power are hidden. If yours is not among them, go back and change the power slightly.', (int)$reg['hidden'])];
+                $items[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ Only plants within 300 m of your location are shown; %d more plant(s) of the search are hidden. If yours is not among them, go back and change the location on the first page.', (int)$reg['hidden'])];
             }
             if (!empty($reg['more'])) {
                 $items[] = ['type' => 'Label', 'caption' => $this->t('There are more matches than shown. Go back and add the number of modules or the year of commissioning to narrow the search.')];
