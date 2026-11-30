@@ -1200,27 +1200,34 @@ class PVPrognose extends IPSModule
      * wird mit anders gerundeten Grenzen (zwei, eine, vier, keine Nachkommastelle, immer nach außen) wiederholt und das Ergebnis
      * auf das gewünschte Fenster zurückgeschnitten. Die Postleitzahl wird nicht protokolliert.
      */
-    protected function mastrQuery(string $plz, float $lo, float $hi): ?array
+    protected function mastrQuery(string $plz, ?float $lo, ?float $hi, array $range = []): ?array
     {
-        $bounds = [
+        $hasPower = ($lo !== null && $hi !== null);
+        $bounds = $hasPower ? [
             [round($lo, 3), round($hi, 3)],
             [floor($lo * 100) / 100, ceil($hi * 100) / 100],
             [floor($lo * 10) / 10, ceil($hi * 10) / 10],
             [round($lo, 4), round($hi, 4)],
             [floor($lo), ceil($hi)],
-        ];
+        ] : [[null, null]];
         $tried = [];
         foreach ($bounds as $bd) {
-            $key = $this->mastrNum($bd[0]) . '|' . $this->mastrNum($bd[1]);
+            $key = $hasPower ? $this->mastrNum((float)$bd[0]) . '|' . $this->mastrNum((float)$bd[1]) : 'ohne';
             if (isset($tried[$key])) { continue; }
             $tried[$key] = true;
-            $filter = "Postleitzahl~eq~'" . $plz . "'~and~Energieträger~eq~'2495'~and~Bruttoleistung der Einheit~gt~" . $this->mastrNum((float)$bd[0])
-                . '~and~Bruttoleistung der Einheit~lt~' . $this->mastrNum((float)$bd[1]);
+            $filter = "Postleitzahl~eq~'" . $plz . "'~and~Energieträger~eq~'2495'";
+            if ($hasPower) {
+                $filter .= '~and~Bruttoleistung der Einheit~gt~' . $this->mastrNum((float)$bd[0]) . '~and~Bruttoleistung der Einheit~lt~' . $this->mastrNum((float)$bd[1]);
+            }
+            // Genaues Inbetriebnahmedatum (JJJJ-MM-TT, am Register geprüft): macht die Anlage innerhalb einer Postleitzahl meist eindeutig
+            if (isset($range['eq'])) { $filter .= "~and~Inbetriebnahmedatum der Einheit~eq~'" . $range['eq'] . "'"; }
+            elseif (isset($range['gt'], $range['lt'])) { $filter .= "~and~Inbetriebnahmedatum der Einheit~gt~'" . $range['gt'] . "'~and~Inbetriebnahmedatum der Einheit~lt~'" . $range['lt'] . "'"; }
             $url = self::MASTR_URL . '?' . http_build_query(['sort' => '', 'page' => 1, 'pageSize' => 200, 'group' => '', 'filter' => $filter]);
             $body = $this->mastrHttp($url);
             if ($body === null) { return null; }   // Netz/HTTP-Fehler: weitere Versuche helfen nicht
             $j = json_decode($body, true);
             if (!is_array($j) || !isset($j['Data']) || !is_array($j['Data']) || !empty($j['Error'])) { continue; }   // abgewiesen: andere Rundung
+            if (!$hasPower) { return array_values($j['Data']); }
             $out = [];
             foreach ($j['Data'] as $r) {
                 $k = is_array($r) ? (float)($r['Bruttoleistung'] ?? 0) : 0.0;
@@ -1347,6 +1354,58 @@ class PVPrognose extends IPSModule
         ];
     }
 
+    /** Entfernung in Metern zwischen zwei Koordinaten (Haversine). */
+    private function distanceM(float $lat1, float $lon1, float $lat2, float $lon2): float
+    {
+        $r = 6371000.0;
+        $p1 = deg2rad($lat1); $p2 = deg2rad($lat2);
+        $a = sin(($p2 - $p1) / 2) ** 2 + cos($p1) * cos($p2) * sin(deg2rad($lon2 - $lon1) / 2) ** 2;
+        return 2 * $r * asin(min(1.0, sqrt($a)));
+    }
+
+    /** Datum aus dem Feld der Registerseite (TT.MM.JJJJ oder JJJJ-MM-TT) als JJJJ-MM-TT; '' = leer, null = ungültig. */
+    private function registerDate(string $text): ?string
+    {
+        $r = $this->registerDateRange($text, 0.0);
+        if ($r === null) { return null; }
+        return $r['eq'] ?? '';
+    }
+
+    /**
+     * Zeitraum der Inbetriebnahme aus dem Feld „Datum“ (TT.MM.JJJJ = der Tag, MM.JJJJ = der Monat, JJJJ = das Jahr; auch JJJJ-MM-TT) oder, wenn das
+     * Feld leer ist, aus dem Feld „Jahr“. Rückgabe: [] = keine Angabe, ['eq' => 'JJJJ-MM-TT'] = genauer Tag, ['gt' => …, 'lt' => …] = Bereich
+     * (beide Grenzen ausschließlich, JJJJ-MM-TT), null = ungültige Eingabe. Wer das genaue Datum nicht kennt, kennt oft Monat oder Jahr.
+     */
+    private function registerDateRange(string $text, float $year): ?array
+    {
+        $text = trim($text);
+        if ($text === '') {
+            if ($year <= 0.0) { return []; }
+            $text = (string)(int)round($year);
+        }
+        if (preg_match('/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/', $text, $m)) { $y = (int)$m[3]; $mo = (int)$m[2]; $d = (int)$m[1]; }
+        elseif (preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/', $text, $m)) { $y = (int)$m[1]; $mo = (int)$m[2]; $d = (int)$m[3]; }
+        elseif (preg_match('/^(\d{1,2})[.\/](\d{4})$/', $text, $m)) {   // Monat
+            $y = (int)$m[2]; $mo = (int)$m[1];
+            if ($mo < 1 || $mo > 12 || $y < 1990 || $y > 2100) { return null; }
+            return ['gt' => gmdate('Y-m-d', gmmktime(0, 0, 0, $mo, 0, $y)), 'lt' => gmdate('Y-m-d', gmmktime(0, 0, 0, $mo + 1, 1, $y))];
+        } elseif (preg_match('/^(\d{4})$/', $text, $m)) {   // Jahr
+            $y = (int)$m[1];
+            if ($y < 1990 || $y > 2100) { return null; }
+            return ['gt' => sprintf('%04d-12-31', $y - 1), 'lt' => sprintf('%04d-01-01', $y + 1)];
+        } else { return null; }
+        return (checkdate($mo, $d, $y) && $y >= 1990 && $y <= 2100) ? ['eq' => sprintf('%04d-%02d-%02d', $y, $mo, $d)] : null;
+    }
+
+    /** Liegt das Datum (JJJJ-MM-TT) im Zeitraum von registerDateRange? Ohne Zeitraum immer ja; ohne Datum der Einheit nein. */
+    private function registerDateIn(string $date, array $range): bool
+    {
+        if ($range === []) { return true; }
+        if ($date === '') { return false; }
+        if (isset($range['eq'])) { return $date === $range['eq']; }
+        return $date > $range['gt'] && $date < $range['lt'];
+    }
+
     /** Ausrichtung der Registerklasse (Süd, Süd-West, …) in der Zählweise dieses Moduls (Süd 0°, Ost −90°, West +90°); null = unbekannt/nachgeführt. */
     private function registerAzimuth(string $label): ?float
     {
@@ -1380,6 +1439,9 @@ class PVPrognose extends IPSModule
             'tilt'    => $this->registerTilt($ti),
             'year'    => $ms === null ? 0 : (int)gmdate('Y', (int)floor($ms / 1000)),
             'date'    => $ms === null ? '' : gmdate('Y-m-d', (int)floor($ms / 1000)),
+            // Koordinaten nennt das Register nur bei nicht anonymisierten Einheiten (Unternehmen); private Anlagen haben keine
+            'lat'     => (isset($r['Breitengrad']) && is_numeric($r['Breitengrad'])) ? (float)$r['Breitengrad'] : null,
+            'lon'     => (isset($r['Laengengrad']) && is_numeric($r['Laengengrad'])) ? (float)$r['Laengengrad'] : null,
             // Voll- oder Teileinspeisung laut Register (full|surplus|''); Beleg 30.11.2026: vor 2009 steht fast überall „Volleinspeisung“ (Altbestand)
             'feedIn'  => (stripos((string)($r['VollTeilEinspeisungBezeichnung'] ?? ''), 'Voll') === 0) ? 'full' : ((stripos((string)($r['VollTeilEinspeisungBezeichnung'] ?? ''), 'Teil') === 0) ? 'surplus' : ''),
             'art'     => trim((string)($r['ArtDerSolaranlageBezeichnung'] ?? '')),
@@ -1404,7 +1466,7 @@ class PVPrognose extends IPSModule
         $b = $this->wizardBuffer();
         $country = $this->registerCountryDefault($b['lat'], $b['lon']);
         return [
-        ['type' => 'Label', 'caption' => 'Optional: the module can look up your plant in a public register and propose the number of modules, the direction and the tilt. Germany: Marktstammdatenregister of the Bundesnetzagentur; with “Next” the postcode and the approximate power are sent to marktstammdatenregister.de. Switzerland: register of the Federal Office of Energy (BFE); with “Next” the coordinates of the location from the first page and the approximate power are sent to api3.geo.admin.ch. Other countries have no such register. In Germany you can leave the postcode empty: then it is determined from the location, and the coordinates of the location go to the geocoding service photon.komoot.io (OpenStreetMap data). In Germany the plant is found exactly with its MaStR number of the unit (SEE followed by 12 digits, from your registration in the Marktstammdatenregister): then postcode and power are not needed, and the number goes to marktstammdatenregister.de. In Switzerland the power is optional: without it all plants near the location are listed. In Germany leave the fields empty, or choose “No lookup”, to skip this step.'],
+        ['type' => 'Label', 'caption' => 'Optional: the module can look up your plant in a public register and propose the number of modules, the direction and the tilt. Germany: Marktstammdatenregister of the Bundesnetzagentur; with “Next” the postcode and the approximate power are sent to marktstammdatenregister.de. Switzerland: register of the Federal Office of Energy (BFE); with “Next” the coordinates of the location from the first page and the approximate power are sent to api3.geo.admin.ch. Other countries have no such register. In Germany you can leave the postcode empty: then it is determined from the location, and the coordinates of the location go to the geocoding service photon.komoot.io (OpenStreetMap data). In Germany the plant is found exactly with its MaStR number of the unit (SEE followed by 12 digits, from your registration in the Marktstammdatenregister): then postcode and power are not needed, and the number goes to marktstammdatenregister.de. With the commissioning (exact day DD.MM.YYYY, or only the month MM.YYYY, or only the year YYYY; from your documents or the letter of the grid operator) and the postcode only a few plants remain, even without the power. In Switzerland the power is optional: without it all plants near the location are listed. In Germany leave the fields empty, or choose “No lookup”, to skip this step.'],
         ['type' => 'Select', 'name' => 'WizardRegCountry', 'caption' => 'Country', 'width' => '460px', 'value' => $country, 'options' => [
             ['caption' => 'Germany (Marktstammdatenregister)', 'value' => 0],
             ['caption' => 'Switzerland (register of the BFE)', 'value' => 1],
@@ -1414,7 +1476,8 @@ class PVPrognose extends IPSModule
             ['type' => 'ValidationTextBox', 'name' => 'WizardRegPlz', 'caption' => 'Postcode (Germany, optional)', 'value' => ''],
         ['type' => 'NumberSpinner', 'name' => 'WizardRegKwp', 'caption' => 'Power of the plant (kWp)', 'digits' => 2, 'minimum' => 0, 'maximum' => 20000, 'suffix' => ' kWp', 'value' => 0],
         ['type' => 'NumberSpinner', 'name' => 'WizardRegModules', 'caption' => 'Number of modules (optional)', 'digits' => 0, 'minimum' => 0, 'maximum' => 100000, 'value' => 0],
-        ['type' => 'NumberSpinner', 'name' => 'WizardRegYear', 'caption' => 'Year of commissioning (optional)', 'digits' => 0, 'minimum' => 0, 'maximum' => 2100, 'value' => 0],
+        ['type' => 'ValidationTextBox', 'name' => 'WizardRegDate', 'caption' => 'Commissioning (day, month, year)', 'value' => ''],
+            ['type' => 'NumberSpinner', 'name' => 'WizardRegYear', 'caption' => 'Year of commissioning (optional)', 'digits' => 0, 'minimum' => 0, 'maximum' => 2100, 'value' => 0],
         ['type' => 'Label', 'caption' => 'Germany: private plants are anonymized in the register; it shows power, number of modules and the class of direction and tilt, but no address or name. Switzerland: the register lists the plants near the location with power, tilt and direction per roof area (no number of modules). The power must match the register entry (see your commissioning documents); the number of modules (Germany only) or the year narrows the search.'],
         ];
     }
@@ -1424,11 +1487,13 @@ class PVPrognose extends IPSModule
      * der Einheit (SEE + 12 Ziffern) genügt diese allein; sonst Postleitzahl (leer = aus dem Standort) und Leistung. Schweiz: die
      * Leistung ist freiwillig. „Keine Suche“ (2) überspringt die Seite.
      */
-    public function WizardRegisterValidate(int $country, string $plz, float $kwp, float $modules, float $year, string $mastr = ''): string
+    public function WizardRegisterValidate(int $country, string $plz, float $kwp, float $modules, float $year, string $mastr = '', string $date = ''): string
     {
         if ($country !== 0 && $country !== 1) { return ''; }
         $plz = trim($plz);
         $mastr = strtoupper(trim($mastr));
+        $rng = $this->registerDateRange($date, $year);
+        if ($rng === null && !($country === 0 && $mastr !== '')) { return $this->t('⚠️ Please enter the commissioning as DD.MM.YYYY (the day), MM.YYYY (the month) or YYYY (the year), for example 24.10.2012, or leave the field empty.'); }
         if ($country === 1) {
             if (!is_finite($kwp) || $kwp < 0.0 || $kwp > 20000.0) { return $this->t('⚠️ The power must be between 0 and 20000 kWp (0 = unknown: all plants near the location are listed).'); }
             if (!is_finite($year) || ($year != 0.0 && ($year < 1990.0 || $year > 2100.0))) { return $this->t('⚠️ The year of commissioning is optional (0 = unknown), otherwise for example 2014.'); }
@@ -1437,9 +1502,10 @@ class PVPrognose extends IPSModule
         if ($mastr !== '') {
             return preg_match('/^SEE\d{12}$/', $mastr) ? '' : $this->t('⚠️ Please enter the MaStR number of the unit as SEE followed by 12 digits (for example SEE912345678901), or leave the field empty.');
         }
-        if ($plz === '' && $kwp <= 0.0) { return ''; }
+        if ($plz === '' && $kwp <= 0.0 && $rng === []) { return ''; }
         if ($plz !== '' && !preg_match('/^\d{5}$/', $plz)) { return $this->t('⚠️ Please enter the 5-digit postcode (or leave the postcode and the power empty to skip this step).'); }
-        if (!is_finite($kwp) || $kwp <= 0.0 || $kwp > 20000.0) { return $this->t('⚠️ Please enter the power of the plant in kWp (or leave the postcode and the power empty to skip this step).'); }
+        // Mit Inbetriebnahme (Tag, Monat oder Jahr) genügt es ohne Leistung (zusammen mit der Postleitzahl bleiben meist nur wenige Anlagen übrig)
+        if (!is_finite($kwp) || $kwp > 20000.0 || ($kwp <= 0.0 && $rng === [])) { return $this->t('⚠️ Please enter the power of the plant in kWp (or leave the postcode and the power empty to skip this step).'); }
         if (!is_finite($modules) || $modules < 0.0 || $modules > 100000.0) { return $this->t('⚠️ The number of modules is optional (0 = unknown).'); }
         if (!is_finite($year) || ($year != 0.0 && ($year < 1990.0 || $year > 2100.0))) { return $this->t('⚠️ The year of commissioning is optional (0 = unknown), otherwise for example 2014.'); }
         // Deutschland ohne eingegebene Postleitzahl: sie wird aus dem Standort von Seite 1 ermittelt; geht das nicht, bleibt der Nutzer auf dieser Seite
@@ -1450,15 +1516,16 @@ class PVPrognose extends IPSModule
     }
 
     /** Seite „Register“, „Weiter“: fragt das Register (nur bei ausgefüllten Feldern, in der Schweiz bei gewähltem Land) und legt die Treffer im Zwischenspeicher ab. */
-    public function WizardRegisterLookup(int $country, string $plz, float $kwp, float $modules, float $year, string $mastr = ''): void
+    public function WizardRegisterLookup(int $country, string $plz, float $kwp, float $modules, float $year, string $mastr = '', string $date = ''): void
     {
         $b = $this->wizardBuffer();
         $plz = trim($plz);
         $mastr = strtoupper(trim($mastr));
+        $rng = $this->registerDateRange($date, $year) ?? [];
         $b['reg'] = ['status' => 'none', 'cands' => [], 'chosen' => null, 'more' => false, 'country' => $country];
         $byNumber = ($country === 0 && $mastr !== '');
-        $searching = $country === 1 || ($country === 0 && ($byNumber || $kwp > 0.0));
-        if ($searching && $this->WizardRegisterValidate($country, $plz, $kwp, $modules, $year, $mastr) === '') {
+        $searching = $country === 1 || ($country === 0 && ($byNumber || $kwp > 0.0 || $rng !== []));
+        if ($searching && $this->WizardRegisterValidate($country, $plz, $kwp, $modules, $year, $mastr, $date) === '') {
             $c = [];
             $failed = false;
             if ($country === 1) {
@@ -1469,7 +1536,7 @@ class PVPrognose extends IPSModule
                     if (!is_array($r)) { continue; }
                     $e = $this->registerEntrySwiss($r);
                     if ($e === null || ($kwp > 0.0 && abs($e['kwp'] - $kwp) > max(0.10 * $kwp, 0.2))) { continue; }
-                    if ($year > 0.0 && $e['year'] !== (int)round($year)) { continue; }
+                    if (!$this->registerDateIn((string)($e['date'] ?? ''), $rng)) { continue; }
                     $c[] = $e;
                 }
             } elseif ($byNumber) {
@@ -1486,18 +1553,39 @@ class PVPrognose extends IPSModule
                 $plz = (string)$this->registerPostcode($plz);
                 if ($derived && $plz !== '') { $b['reg']['plzDerived'] = $plz; }
                 $b = array_merge($this->wizardBuffer(), ['reg' => $b['reg']]);
-                $tol = max(0.02 * $kwp, 0.05);
-                $rows = $this->mastrQuery($plz, $kwp - $tol, $kwp + $tol);
-                if ($rows === null) { $failed = true; }
-                foreach ($rows ?? [] as $r) {
-                    if (!is_array($r)) { continue; }
-                    $st = (string)($r['BetriebsStatusName'] ?? 'In Betrieb');
-                    if ($st !== '' && stripos($st, 'In Betrieb') === false) { continue; }
-                    $e = $this->registerEntry($r);
-                    if ($e['kwp'] <= 0.0) { continue; }
-                    if ($modules > 0.0 && $e['modules'] !== (int)round($modules)) { continue; }
-                    if ($year > 0.0 && $e['year'] !== (int)round($year)) { continue; }
-                    $c[] = $e;
+                // Wer die Leistung nur ungefähr kennt: gefunden wird zuerst mit ±2 %, bei keinem Treffer mit ±10 %, dann ±25 % (die Trefferseite sagt es)
+                $tolSteps = $kwp > 0.0 ? [0.02, 0.10, 0.25] : [0.0];
+                foreach ($tolSteps as $step => $tp) {
+                    $c = [];
+                    $tol = max($tp * $kwp, 0.05);
+                    $rows = $this->mastrQuery($plz, $kwp > 0.0 ? $kwp - $tol : null, $kwp > 0.0 ? $kwp + $tol : null, $rng);
+                    if ($rows === null) { $failed = true; break; }
+                    foreach ($rows as $r) {
+                        if (!is_array($r)) { continue; }
+                        $st = (string)($r['BetriebsStatusName'] ?? 'In Betrieb');
+                        if ($st !== '' && stripos($st, 'In Betrieb') === false) { continue; }
+                        $e = $this->registerEntry($r);
+                        if ($e['kwp'] <= 0.0) { continue; }
+                        if ($modules > 0.0 && $e['modules'] !== (int)round($modules)) { continue; }
+                        if (!$this->registerDateIn((string)($e['date'] ?? ''), $rng)) { continue; }
+                        $c[] = $e;
+                    }
+                    if (count($c) > 0) {
+                        if ($step > 0) { $b['reg']['widened'] = (int)round($tp * 100); }
+                        break;
+                    }
+                }
+            }
+            // Koordinaten: nicht anonymisierte Einheiten (Unternehmen) nennen sie im Register. Liegt eine davon nahe am Standort von Seite 1
+            // (bis 300 m), sind nur diese gemeint; die Entfernung steht in der Trefferzeile. Private Anlagen haben keine Koordinaten.
+            if (!$failed && $country === 0 && !$byNumber && $b['lat'] !== null && $b['lon'] !== null) {
+                foreach ($c as $k => $e) {
+                    $c[$k]['dist'] = ($e['lat'] !== null && $e['lon'] !== null) ? (int)round($this->distanceM((float)$b['lat'], (float)$b['lon'], (float)$e['lat'], (float)$e['lon'])) : null;
+                }
+                $near = array_values(array_filter($c, function ($e) { return $e['dist'] !== null && $e['dist'] <= 300; }));
+                if (count($near) > 0 && count($near) < count($c)) {
+                    $b['reg']['hidden'] = (int)($b['reg']['hidden'] ?? 0) + count($c) - count($near);
+                    $c = $near;
                 }
             }
             // Stimmt die angegebene Leistung bei einem Teil der Treffer (fast) genau, sind nur diese gemeint: private Anlagen sind im Register
@@ -1528,11 +1616,11 @@ class PVPrognose extends IPSModule
      * validate, weil dieses sicher vor dem Seitenwechsel läuft: nextPage und die Felder der Folgeseiten lesen das Ergebnis (30.11.2026:
      * bei einer Suche in onConfirm kam keine Trefferseite, die Folgeseite sah das Ergebnis nicht rechtzeitig). '' = in Ordnung.
      */
-    public function WizardRegisterCheck(int $country, string $plz, float $kwp, float $modules, float $year, string $mastr = ''): string
+    public function WizardRegisterCheck(int $country, string $plz, float $kwp, float $modules, float $year, string $mastr = '', string $date = ''): string
     {
-        $err = $this->WizardRegisterValidate($country, $plz, $kwp, $modules, $year, $mastr);
+        $err = $this->WizardRegisterValidate($country, $plz, $kwp, $modules, $year, $mastr, $date);
         if ($err !== '') { return $err; }
-        $this->WizardRegisterLookup($country, $plz, $kwp, $modules, $year, $mastr);
+        $this->WizardRegisterLookup($country, $plz, $kwp, $modules, $year, $mastr, $date);
         return '';
     }
 
@@ -1543,6 +1631,7 @@ class PVPrognose extends IPSModule
         if ($e['modules'] > 0) { $p[] = $this->t('%s modules', (string)$e['modules']); }
         if ($e['azLabel'] !== '') { $p[] = $this->t('direction %s', $e['azLabel']); }
         if ($e['tiltLabel'] !== '') { $p[] = $this->t('tilt %s', $e['tiltLabel']); }
+        if (isset($e['dist']) && $e['dist'] !== null) { $p[] = $this->t('%s m from your location', (string)$e['dist']); }
         if (($e['date'] ?? '') !== '' && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $e['date'], $dm)) { $p[] = $this->t('commissioned %s', $dm[3] . '.' . $dm[2] . '.' . $dm[1]); }
         elseif ($e['year'] > 0) { $p[] = $this->t('commissioned %s', (string)$e['year']); }
         if ($e['net'] > 0.0) { $p[] = $this->t('inverter %s kW', $this->licenseNumber($e['net'])); }
@@ -1568,6 +1657,9 @@ class PVPrognose extends IPSModule
             $items = array_merge([['type' => 'Label', 'caption' => $this->t('ℹ️ No matching plant found in the register. Please enter the values by hand.')]], $derived);
         } else {
             $items = array_merge([['type' => 'Label', 'caption' => $this->t('In the register %d plant(s) match. Choose yours; the following pages are prefilled with it.', count($c))]], $derived);
+            if (!empty($reg['widened'])) {
+                $items[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ No plant matched your power closely, so the search was widened to ±%d %%. Please check the power of the plants below.', (int)$reg['widened'])];
+            }
             if (!empty($reg['hidden'])) {
                 $items[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ Only plants with exactly your power are shown; %d more plant(s) with a similar power are hidden. If yours is not among them, go back and change the power slightly.', (int)$reg['hidden'])];
             }
@@ -1885,7 +1977,7 @@ class PVPrognose extends IPSModule
                 'items' => 'return PVF_WizardRegisterFormItems($id);',
                 // Prüfen UND suchen in einem Schritt in validate: das läuft sicher vor dem Seitenwechsel. Die Seitenfolge ist fest (Register → Treffer → Generator):
                 // was onConfirm/nextPage wann sehen, ist nicht gesichert (30.11.2026: Treffer waren da, die per nextPage gewählte Trefferseite kam nie).
-                'validate' => 'return PVF_WizardRegisterCheck($id, $WizardRegCountry, $WizardRegPlz, $WizardRegKwp, $WizardRegModules, $WizardRegYear, $WizardRegMastr);',
+                'validate' => 'return PVF_WizardRegisterCheck($id, $WizardRegCountry, $WizardRegPlz, $WizardRegKwp, $WizardRegModules, $WizardRegYear, $WizardRegMastr, $WizardRegDate);',
                 'onUndo' => $nothing,
             ],
             [
