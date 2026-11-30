@@ -5,8 +5,7 @@
     "type": 3,
     "vendor": "",
     "aliases": [
-        "PVPrognose",
-        "NRG-Stack PVPrognose"
+        "PVPrognose"
     ],
     "parentRequirements": [],
     "childRequirements": [],

@@ -1474,12 +1474,6 @@ class PVPrognose extends IPSModule
         return '';
     }
 
-    /** nextPage der Seite „Register“: mit Treffern zur Auswahl, sonst gleich zum Generator. */
-    public function WizardRegisterNext(): string
-    {
-        return $this->wizardBuffer()['reg']['status'] === 'ok' ? 'pick' : 'generator';
-    }
-
     /** Text einer Zeile in der Trefferauswahl (nur, was das Register kennt). */
     private function registerCandidateText(array $e): string
     {
@@ -1497,17 +1491,26 @@ class PVPrognose extends IPSModule
     {
         $reg = $this->wizardBuffer()['reg'];
         $c = $reg['cands'] ?? [];
+        $status = (string)($reg['status'] ?? 'none');
         $opts = [['caption' => $this->t('None of these, I enter the values by hand'), 'value' => 0]];
         foreach ($c as $i => $e) { $opts[] = ['caption' => $this->registerCandidateText($e), 'value' => $i + 1]; }
-        $items = [['type' => 'Label', 'caption' => $this->t('In the register %d plant(s) match. Choose yours; the following pages are prefilled with it.', count($c))]];
-        if (!empty($reg['plzDerived'])) {
-            $items[] = ['type' => 'Label', 'caption' => $this->t('The search used the postcode %s, determined from your location. If that is wrong, go back and enter the postcode.', $reg['plzDerived'])];
-        }
-        if (!empty($reg['more'])) {
-            $items[] = ['type' => 'Label', 'caption' => $this->t('There are more matches than shown. Go back and add the number of modules or the year of commissioning to narrow the search.')];
+        $derived = !empty($reg['plzDerived'])
+            ? [['type' => 'Label', 'caption' => $this->t('The search used the postcode %s, determined from your location. If that is wrong, go back and enter the postcode.', $reg['plzDerived'])]] : [];
+        // Die Seite kommt immer (feste Seitenfolge) und sagt, was die Suche ergeben hat
+        if ($status === 'none') {
+            $items = [['type' => 'Label', 'caption' => $this->t('ℹ️ No register lookup was made. Click “Next” to enter the values by hand.')]];
+        } elseif ($status === 'error') {
+            $items = [['type' => 'Label', 'caption' => $this->t('⚠️ The register did not answer (it is an unofficial interface and may be unavailable). Please enter the values by hand.')]];
+        } elseif ($status === 'empty') {
+            $items = array_merge([['type' => 'Label', 'caption' => $this->t('ℹ️ No matching plant found in the register. Please enter the values by hand.')]], $derived);
+        } else {
+            $items = array_merge([['type' => 'Label', 'caption' => $this->t('In the register %d plant(s) match. Choose yours; the following pages are prefilled with it.', count($c))]], $derived);
+            if (!empty($reg['more'])) {
+                $items[] = ['type' => 'Label', 'caption' => $this->t('There are more matches than shown. Go back and add the number of modules or the year of commissioning to narrow the search.')];
+            }
         }
         $items[] = ['type' => 'Select', 'name' => 'WizardRegChoice', 'caption' => 'Plant', 'width' => '560px', 'value' => count($c) === 1 ? 1 : 0, 'options' => $opts];
-        if (($reg['country'] ?? 0) !== 1) {
+        if ($status === 'ok' && ($reg['country'] ?? 0) !== 1) {
             $items[] = ['type' => 'Label', 'caption' => 'Direction and tilt are only classes in the register. The next page proposes a value inside the class; please check it against your roof.'];
         }
         return $items;
@@ -1552,13 +1555,6 @@ class PVPrognose extends IPSModule
                     $notes[] = ['type' => 'Label', 'caption' => $this->t('🔋 Storage in the register: %s kWh usable, %s kW, since %s (%s). It is only shown here for your information; the forecast does not need it.',
                         $sto['kwh'] > 0 ? $this->licenseNumber($sto['kwh']) : '–', $this->licenseNumber($sto['kw']), $sto['year'] > 0 ? (string)$sto['year'] : '–',
                         $sto['sameLocation'] ? $this->t('at the same location') : $this->t('of the same operator'))];
-                }
-            } elseif (($reg['status'] ?? 'none') === 'error') {
-                $notes[] = ['type' => 'Label', 'caption' => $this->t('⚠️ The register did not answer (it is an unofficial interface and may be unavailable). Please enter the values by hand.')];
-            } elseif (($reg['status'] ?? 'none') === 'empty') {
-                $notes[] = ['type' => 'Label', 'caption' => $this->t('ℹ️ No matching plant found in the register. Please enter the values by hand.')];
-                if (!empty($reg['plzDerived'])) {
-                    $notes[] = ['type' => 'Label', 'caption' => $this->t('The search used the postcode %s, determined from your location. If that is wrong, go back and enter the postcode.', $reg['plzDerived'])];
                 }
             }
         }
@@ -1808,10 +1804,10 @@ class PVPrognose extends IPSModule
                 'name' => 'register',
                 'caption' => 'Register (optional)',
                 'items' => 'return PVF_WizardRegisterFormItems($id);',
-                // Prüfen UND suchen in einem Schritt (validate läuft sicher vor dem Seitenwechsel; die Reihenfolge von onConfirm und nextPage ist nicht gesichert)
+                // Prüfen UND suchen in einem Schritt in validate: das läuft sicher vor dem Seitenwechsel. Die Seitenfolge ist fest (Register → Treffer → Generator):
+                // was onConfirm/nextPage wann sehen, ist nicht gesichert (30.11.2026: Treffer waren da, die per nextPage gewählte Trefferseite kam nie).
                 'validate' => 'return PVF_WizardRegisterCheck($id, $WizardRegCountry, $WizardRegPlz, $WizardRegKwp, $WizardRegModules, $WizardRegYear, $WizardRegMastr);',
                 'onUndo' => $nothing,
-                'nextPage' => 'return PVF_WizardRegisterNext($id);',
             ],
             [
                 'name' => 'pick',
