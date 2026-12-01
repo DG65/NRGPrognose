@@ -731,7 +731,7 @@ class Lastprognose extends IPSModule
      */
     private function consumptionSignReason(int $aid, int $pid): string
     {
-        $rows = @AC_GetAggregatedValues($aid, $pid, 0, strtotime('-7 days'), $this->clampEnd(time()), 0);
+        $rows = $this->aggregatedQuiet((int)$aid, (int)$pid, 0, (int)strtotime('-7 days'), (int)$this->clampEnd(time()));
         $vals = [];
         if (is_array($rows)) {
             foreach ($rows as $r) { if (isset($r['Avg'])) { $vals[] = (float)$r['Avg']; } }
@@ -2290,6 +2290,36 @@ class Lastprognose extends IPSModule
     }
 
     /**
+     * Archivzugriff ohne native Warnung. Ein defekter Datensatz im Archiv („Aggregation von Datensatz aus der Zukunft fehlgeschlagen“,
+     * „Ungültige Aggregation hour …“) lässt AC_GetAggregatedValues/AC_GetLoggedValues `false` liefern und schreibt zusätzlich eine
+     * PHP-Warnung ins Meldungslog. Die Aufrufer prüfen `is_array()` und rechnen ohne den betroffenen Tag weiter; nur die Warnung
+     * (bei jedem Neuaufbau, Fund Dashboard-Sitzung/Forum 01.12.2026) soll nicht mehr erscheinen. Ein bloßes `@` reicht nicht: IP-Symcon
+     * hat einen eigenen Error-Handler, der trotz `@` aufgerufen wird. Deshalb für die Dauer genau dieses Aufrufs ein No-Op-Handler
+     * (ohne einschränkenden Error-Level: ob E_WARNING oder E_USER_WARNING ankommt, ist von außen nicht bekannt), danach wiederhergestellt.
+     * Das Ergebnis bleibt unverändert (Array oder `false`).
+     */
+    private function aggregatedQuiet(int $aid, int $vid, int $level, int $start, int $end)
+    {
+        set_error_handler(function () { return true; });
+        try {
+            return AC_GetAggregatedValues($aid, $vid, $level, $start, $end, 0);
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /** Wie aggregatedQuiet für AC_GetLoggedValues (Rohwerte). */
+    private function loggedQuiet(int $aid, int $vid, int $start, int $end, int $limit)
+    {
+        set_error_handler(function () { return true; });
+        try {
+            return AC_GetLoggedValues($aid, $vid, $start, $end, $limit);
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
      * Ø-Leistung (W) je Slot einer Variablen für einen Tag.
      * 60 min: schnell über AC_GetAggregatedValues (Stundenaggregat).
      * <60 min: zeitgewichtet aus den Rohwerten (AC_GetLoggedValues).
@@ -2327,7 +2357,7 @@ class Lastprognose extends IPSModule
         if ($this->slotMinutes() === 60) {
             $profile = array_fill(0, $slots, null);
             $hits = array_fill(0, $slots, 0);
-            $rows = AC_GetAggregatedValues($aid, $varID, 0 /* stündlich */, $start, $end, 0);
+            $rows = $this->aggregatedQuiet((int)$aid, (int)$varID, 0 /* stündlich */, (int)$start, (int)$end);
             if (!is_array($rows) || count($rows) === 0) { return null; }
             foreach ($rows as $r) {
                 $h = (int)date('G', $r['TimeStamp']);
@@ -2376,10 +2406,10 @@ class Lastprognose extends IPSModule
 
         // Wert, der zu Tagesbeginn aktiv ist (letzter Wechsel davor).
         $carry = null;
-        $pre = AC_GetLoggedValues($aid, $varID, 0, $start - 1, 1);
+        $pre = $this->loggedQuiet((int)$aid, (int)$varID, 0, (int)($start - 1), 1);
         if (is_array($pre) && count($pre) > 0) { $carry = (float)$pre[0]['Value']; }
 
-        $rows = AC_GetLoggedValues($aid, $varID, $start, $end, 0);
+        $rows = $this->loggedQuiet((int)$aid, (int)$varID, (int)$start, (int)$end, 0);
         if (!is_array($rows)) { $rows = []; }
         usort($rows, function ($a, $b) { return $a['TimeStamp'] <=> $b['TimeStamp']; });
 
@@ -2450,7 +2480,7 @@ class Lastprognose extends IPSModule
         $start = strtotime('today', $ts);
         $end   = $this->clampEnd($this->dayEndExclusive($start) - 1);
 
-        $rows = AC_GetAggregatedValues($aid, $varID, 1 /* täglich */, $start, $end, 0);
+        $rows = $this->aggregatedQuiet((int)$aid, (int)$varID, 1 /* täglich */, (int)$start, (int)$end);
         if (!is_array($rows) || count($rows) === 0) { return null; }
         return (float)$rows[0]['Avg'];
     }
@@ -2995,7 +3025,7 @@ class Lastprognose extends IPSModule
 
         $aid = $this->getArchiveID();
         if ($this->isLogged($aid, $vid)) {
-            $rows = @AC_GetAggregatedValues($aid, $vid, 1 /* täglich */, strtotime('-7 days'), $this->clampEnd(time()), 0);
+            $rows = $this->aggregatedQuiet((int)$aid, (int)$vid, 1 /* täglich */, (int)strtotime('-7 days'), (int)$this->clampEnd(time()));
             if (is_array($rows) && count($rows) > 0) {
                 $max = 0.0;
                 foreach ($rows as $r) { $max = max($max, (float)$r['Max']); }
@@ -3154,7 +3184,7 @@ class Lastprognose extends IPSModule
         $aid = $this->getArchiveID();
         if ($vid <= 0 || $aid === 0 || !$this->isLogged($aid, $vid)) { return null; }
         $start = strtotime('today -' . max(1, $this->ReadPropertyInteger('LFC_LookbackDays')) . ' days');
-        $rows = @AC_GetAggregatedValues($aid, $vid, 1 /* täglich */, $start, $this->clampEnd(time()), 0);
+        $rows = $this->aggregatedQuiet((int)$aid, (int)$vid, 1 /* täglich */, (int)$start, (int)$this->clampEnd(time()));
         if (!is_array($rows) || count($rows) === 0) { return null; }
         $f = $this->varPowerFactor($vid);
         $max = 0.0;
