@@ -45,7 +45,7 @@ einfach die passenden Nachbartage.
 
 **Temperaturabhängige Geräte** (WP, Klima — die größten wetterabhängigen Verbraucher)
 werden optional separat über eine Temperaturregression prognostiziert und können beim
-Hauptverbrauch abgezogen werden, sodass nur die planbare Grundlast übrig bleibt. Je
+Hausverbrauch abgezogen werden, sodass nur die planbare Grundlast übrig bleibt (automatisch, ein zusätzlicher Eintrag in der Abzugsliste wäre doppelt). Je
 Gerät ist die Betriebsart wählbar:
 
 - **Heizen**: `kWh = a + b · Heizgrad`
@@ -63,7 +63,7 @@ werden einzeln gefittet und summiert.
 1. Modul-Instanz „Lastprognose" anlegen.
 2. **Datenquellen** verbinden:
    - *Hausverbrauch (W)* — z.B. die EMS-Variable `Hausverbrauch (W)`. Muss archiviert sein!
-   - *Abzuziehende Verbraucher* — optional WP / Wallbox (Leistung in W), um die Grundlast zu isolieren.
+   - *Abzuziehende Verbraucher* — optional Wallbox / Batterie-Ladung (Leistung in W), um die Grundlast zu isolieren. Wärmepumpe und Klima gehören stattdessen unter „Temperaturabhängige Geräte“, nicht in diese Liste.
    - *Außentemperatur (°C)* — archiviert.
    - *Anwesenheit* — bool/0..1, z.B. aus Geofencing. **Wichtig:** ohne dieses Signal ist die Prognose bei Urlaub/Homeoffice systematisch falsch.
 3. **Temperaturvorhersage** anbinden (siehe unten) und ggf. geplante Anwesenheit.

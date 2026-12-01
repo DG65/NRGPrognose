@@ -16,11 +16,11 @@
                 },
                 {
                     "type": "Label",
-                    "caption": "Main consumption: an archived POWER variable (not a kWh counter). If the field stays empty, a unique MeterHub meter with the function “house consumption” is taken over automatically. The W/kW unit is detected automatically (profile suffix, otherwise order of magnitude) — for variables without a profile, set it manually if needed."
+                    "caption": "House consumption: an archived POWER variable (not a kWh counter). If the field stays empty, a unique MeterHub meter with the function “house consumption” is taken over automatically. The W/kW unit is detected automatically (profile suffix, otherwise order of magnitude) — for variables without a profile, set it manually if needed."
                 },
                 {
                     "type": "Label",
-                    "caption": "Deduction list (important): enter controllable loads such as the wallbox, battery charging or the heat pump here. They are subtracted from the house consumption so that the forecast learns the plannable BASE LOAD — the EMS plans charging/§14a itself, otherwise it would be counted twice."
+                    "caption": "Deduction list (important): enter controllable loads such as the wallbox or battery charging here. They are subtracted from the house consumption so that the forecast learns the plannable BASE LOAD — the EMS plans charging/§14a itself, otherwise it would be counted twice. Heat pump and air conditioning do NOT belong here but under “Temperature-dependent devices”: they are subtracted from the base load automatically, a second entry here would subtract them twice."
                 },
                 {
                     "type": "Label",
@@ -106,7 +106,7 @@
                 },
                 {
                     "type": "Label",
-                    "caption": "── Main consumption (required) ─────────────────────"
+                    "caption": "── House consumption (required) ─────────────────────"
                 },
                 {
                     "type": "Label",
@@ -172,7 +172,7 @@
                 },
                 {
                     "type": "Label",
-                    "caption": "Tip: e.g. the EMS variable 'House consumption'. For a pure base-load forecast, subtract heat pump/wallbox below."
+                    "caption": "Tip: e.g. the EMS variable 'House consumption'. For a pure base-load forecast, subtract wallbox/battery charging below; heat pump and air conditioning go under “Temperature-dependent devices”."
                 },
                 {
                     "type": "Label",
@@ -199,7 +199,7 @@
                 {
                     "type": "Label",
                     "name": "ExcludeVarsHint",
-                    "caption": "Heat pump, wallbox … (power, unit as above) are subtracted slot by slot. IMPORTANT: these variables must be archived — otherwise they cannot be subtracted (a note appears in the status). Only positive values are subtracted; negative values count as 0."
+                    "caption": "Wallbox, battery charging … (power, unit as above) are subtracted slot by slot. IMPORTANT: these variables must be archived — otherwise they cannot be subtracted (a note appears in the status). Only positive values are subtracted; negative values count as 0. Do not enter heat pump or air conditioning here (see “Temperature-dependent devices”)."
                 },
                 {
                     "type": "CheckBox",
@@ -421,6 +421,11 @@
                     "suffix": " d"
                 },
                 {
+                    "type": "Label",
+                    "name": "LFC_LookbackDaysHint",
+                    "caption": "History depth: the default is 365 days. With a very large archive (millions of values) a time resolution of 60 minutes is much faster: then the hourly aggregates of the archive are read; with 30 or 15 minutes the raw values of every day are read."
+                },
+                {
                     "type": "NumberSpinner",
                     "name": "LFC_K",
                     "caption": "k — number of similar days",
@@ -587,7 +592,7 @@
             "items": [
                 {
                     "type": "Label",
-                    "caption": "Daily forecast per device through temperature regression. Heating: kWh = a + b·heating degree. Cooling: kWh = a + c·cooling degree. Both (air-to-air heat pump/air conditioning): V curve a + b·heating degree + c·cooling degree. Needs the power of the device (W or kW, NOT a meter reading in kWh) + outdoor temperature in the archive. If a variable delivers obviously nonsensical values (more than three times the largest daily consumption of the house), the forecast leaves the device out and reports it in the status. With the switch below, the device share enters the forecast: total consumption = base load (learned without the devices) + devices (daily kWh from the regression, daily profile from the days with a similar temperature, uncertainty band from the spread of the regression). For this, the devices are subtracted automatically when learning the base load, even if they are not in the deduction list."
+                    "caption": "Daily forecast per device through temperature regression. Heating: kWh = a + b·heating degree. Cooling: kWh = a + c·cooling degree. Both (air-to-air heat pump/air conditioning): V curve a + b·heating degree + c·cooling degree. Needs the power of the device (W or kW, NOT a meter reading in kWh) + outdoor temperature in the archive. If a variable delivers obviously nonsensical values (more than three times the largest daily consumption of the house), the forecast leaves the device out and reports it in the status. With the switch below, the device share enters the forecast: total consumption = base load (learned without the devices) + devices (daily kWh from the regression, daily profile from the days with a similar temperature, uncertainty band from the spread of the regression). For this, the devices are subtracted automatically when learning the base load, even if they are not in the deduction list. The outdoor temperature comes from the one field “Outdoor temperature (°C, archived)” under the data sources; it applies to all devices, there is no sensor per device."
                 },
                 {
                     "type": "List",
