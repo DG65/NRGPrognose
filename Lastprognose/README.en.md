@@ -52,7 +52,7 @@ holiday), the **day length**, the **heating degree** (from the outdoor temperatu
 | `LFC_kWhToday` / `…Tomorrow` / `…DayAfter` | Daily energy of the forecast (kWh) |
 | `LFC_WPkWhToday` / `…Tomorrow` / `…DayAfter` | Separate heat pump/air conditioning share (kWh), if configured |
 | `LFC_ErrorMAPE` | Mean absolute error of the last days (%) |
-| `LFC_Accuracy` | Forecast accuracy as text: number of days, bias, \|Ø error\| |
+| `LFC_Accuracy` | Forecast accuracy as text: number of days, bias, \|Ø error\|, journal values of the last 30 days |
 | `LFC_Status` / `LFC_LastUpdate` | Status and time of the last calculation |
 
 ## Uncertainty band from real forecast errors (optional)
@@ -85,6 +85,43 @@ learn the charging power as normal consumption. What counts is what an event dis
 contract 1.1): it counts if it affects the load; events that only affect the PV generation (e.g. negative
 price) are left out. Without an EMS (or without this function) the behaviour stays unchanged. If the clean
 history is not enough for k neighbours, the nearest special days are used to fill up.
+
+## Forecast journal and accuracy evaluation (since build 202)
+
+The module keeps **one entry per day for up to a year**: the forecast (the first, day-ahead stand), what the model knew at that
+moment (forecast temperature and its source, day type, presence, number of similar days, level of the devices) and, from the next
+day on, the measured actual (consumption, base load, devices, outdoor temperature). The oldest days drop out after 365 days; the
+journal lives in an attribute (no archive, no additional variables) and takes about 250 bytes per day. Existing snapshots of the
+last 14 days are taken over without inputs at the first run after the update.
+
+Only complete days **without special effect, without measurement gap and with at least 0.5 kWh** are evaluated. In the form the panel
+**“Forecast accuracy (journal)”** shows bias, \|Ø error\| and actual/forecast over 7, 30 and 365 days, the evaluation by actual
+outdoor temperature (below 2 °C, 2 to 8 °C, from 8 °C), the breakdown of the deviation into weather, devices, base load and rest, and
+the last 14 days one by one (forecast, measured, deviation, temperature forecast/measured, notes). The status line *Forecast accuracy*
+adds the 30-day values of the journal.
+
+**Signs:** *bias* = (planned − actual) / actual in %, **positive = forecast too high**. *Actual/forecast* = sum of actual / sum of
+planned, **above 1 = forecast too low** (the same sense as the load factor in the EMS). They deliberately count in opposite directions.
+
+**Breakdown** (kWh per day, sign like *bias*): *weather* = what the device share would have been different with the actual instead of
+the forecast daily temperature, *devices* = remaining error of the device share (level, model), *base load* = error of the base load,
+*rest* = rounding and deduction list. Together they give planned − actual. It applies to days whose forecast contained the device
+share and whose inputs are known.
+
+Two reading functions deliver the same data (no archive or weather access), contract `LFC_CONTRACT_ACCURACY` 1.0:
+
+```php
+// Key figures: windows.d7/d30/d365 {days,bias,mape,ratio,sollKwh,istKwh}, byTemperature[{from,to,…}], decomposition, journalDays, updated
+$acc = LFC_GetAccuracy(int $InstanceID);
+
+// Daily entries of the past $days days (1 … 365) plus today/tomorrow, newest first:
+// date, sollKwh, istKwh, errorPct, sollBaseKwh/sollDevicesKwh/istBaseKwh/istDevicesKwh, tempForecast, tempForecastSource
+// (owm|pvf|daily|ident; clim|last|base = only a normal value), tempActual, dayType, presence, neighbors, deviceLevel, weatherKwh,
+// flags (special|gap|low), hasInputs, evaluated
+$j = LFC_GetJournal(int $InstanceID, int $days);
+```
+
+After the trial has ended both deliver `licensed = false` and empty values; the journal itself is kept.
 
 ## Public functions
 

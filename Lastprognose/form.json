@@ -40,7 +40,7 @@
                 },
                 {
                     "type": "Label",
-                    "caption": "Forecast accuracy: compares the day-ahead forecast of past days (snapshots) with the measured actual. Bias = systematic deviation (+ = overestimated), |Ø error| = mean absolute error. Values fill up after a few days of running."
+                    "caption": "Forecast accuracy: compares the day-ahead forecast of past days (snapshots) with the measured actual. Bias = systematic deviation (+ = overestimated), |Ø error| = mean absolute error. Values fill up after a few days of running. The panel “Forecast accuracy (journal)” shows the evaluation over up to a year, by outdoor temperature and by cause (weather, devices, base load)."
                 },
                 {
                     "type": "Label",
@@ -674,6 +674,143 @@
                 {
                     "type": "Label",
                     "caption": "Note: the former single field was replaced by this list. An existing configuration keeps working as a heating device for the time being until you enter it here as a device."
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "PanelGuete",
+            "caption": "📈 Forecast accuracy (journal)",
+            "expanded": false,
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "The module keeps a journal: every day it stores its forecast (the first, day-ahead stand), what it knew at that moment (forecast temperature and its source, day type, presence, number of similar days, level of the devices) and, from the next day on, the measured consumption and outdoor temperature. Only complete days without special effect and without a measurement gap are evaluated. Bias: + means the forecast was too high. Actual/forecast: above 1 means the forecast was too low (the same sense as the load factor of the EMS). Other modules read the same data with LFC_GetAccuracy and LFC_GetJournal."
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteEmpty",
+                    "caption": ""
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteLine7",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteLine30",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteLine365",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteLineTemp",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteLineParts",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDaysHead",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay0",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay1",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay2",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay3",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay4",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay5",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay6",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay7",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay8",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay9",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay10",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay11",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay12",
+                    "caption": "",
+                    "visible": false
+                },
+                {
+                    "type": "Label",
+                    "name": "GueteDay13",
+                    "caption": "",
+                    "visible": false
                 }
             ]
         }

@@ -52,7 +52,7 @@ Die Ähnlichkeit eines Tages wird aus **Tagtyp** (Werktag/Sa/So+Feiertag), **Tag
 | `LFC_kWhToday` / `…Tomorrow` / `…DayAfter` | Tagesenergie der Prognose (kWh) |
 | `LFC_WPkWhToday` / `…Tomorrow` / `…DayAfter` | Separater WP-/Klima-Anteil (kWh), falls konfiguriert |
 | `LFC_ErrorMAPE` | Mittlerer Betragsfehler der letzten Tage (%) |
-| `LFC_Accuracy` | Prognosegüte als Text: Tagesanzahl, Bias, \|Ø-Fehler\| |
+| `LFC_Accuracy` | Prognosegüte als Text: Tagesanzahl, Bias, \|Ø-Fehler\|, Journal-Werte der letzten 30 Tage |
 | `LFC_Status` / `LFC_LastUpdate` | Status und Zeitpunkt der letzten Berechnung |
 
 ## Unsicherheitsband aus echten Prognosefehlern (optional)
@@ -87,6 +87,43 @@ lernen. Maßgeblich ist, was ein Ereignis verfälscht (Feld `affects` im EMS-Ver
 die Last betrifft; Ereignisse, die nur die PV-Erzeugung betreffen (z. B. Negativpreis), bleiben außen vor.
 Ohne EMS (oder ohne diese Funktion) bleibt das Verhalten unverändert. Reicht die saubere Historie nicht für
 k Nachbarn, werden die nächsten Sondertage aufgefüllt.
+
+## Prognose-Journal und Güte-Auswertung (seit Build 202)
+
+Das Modul führt bis zu **ein Jahr lang einen Eintrag je Tag**: die Prognose (der erste, Day-Ahead-Stand), was das
+Modell in diesem Moment wusste (Vorhersagetemperatur und ihre Quelle, Tagtyp, Anwesenheit, Zahl der ähnlichen Tage, Pegel der
+Geräte) und ab dem Folgetag das gemessene Ist (Verbrauch, Grundlast, Geräte, Außentemperatur). Die ältesten Tage fallen nach
+365 Tagen heraus; das Journal liegt in einem Attribut (kein Archiv, keine zusätzlichen Variablen) und ist rund 250 Byte je Tag
+groß. Bestehende Snapshots der letzten 14 Tage werden beim ersten Lauf nach dem Update ohne Eingaben übernommen.
+
+Ausgewertet werden nur vollständige Tage **ohne Sondereffekt, ohne Messlücke und mit mindestens 0,5 kWh**. Im Formular zeigt das
+Panel **„Prognosegüte (Journal)“**: Bias, \|Ø-Fehler\| und Ist/Soll über 7, 30 und 365 Tage, die Auswertung nach tatsächlicher
+Außentemperatur (unter 2 °C, 2 bis 8 °C, ab 8 °C), die Zerlegung der Abweichung in Wetter, Geräte, Grundlast und Rest sowie die
+letzten 14 Tage einzeln (Prognose, gemessen, Abweichung, Temperatur Vorhersage/gemessen, Hinweise). Die Statuszeile *Prognosegüte*
+nennt zusätzlich die 30-Tage-Werte des Journals.
+
+**Vorzeichen:** *Bias* = (Soll − Ist) / Ist in %, **positiv = Prognose zu hoch**. *Ist/Soll* = Summe Ist / Summe Soll, **größer als 1 =
+Prognose zu niedrig** (derselbe Sinn wie der Lastfaktor im EMS). Beide zählen bewusst in entgegengesetzte Richtung.
+
+**Zerlegung** (kWh je Tag, Vorzeichen wie *Bias*): *Wetter* = was der Geräteanteil bei der tatsächlichen statt der vorhergesagten
+Tagestemperatur anders ausgefallen wäre, *Geräte* = übriger Fehler des Geräteanteils (Pegel, Modell), *Grundlast* = Fehler der
+Grundlast, *Rest* = Rundung und Abzugsliste. Zusammen ergibt es Soll − Ist. Sie gilt für Tage, deren Prognose den Geräteanteil
+enthielt und deren Eingaben bekannt waren.
+
+Dieselben Daten liefern zwei lesende Funktionen (ohne Archiv- oder Wetterabruf), Vertrag `LFC_CONTRACT_ACCURACY` 1.0:
+
+```php
+// Kennzahlen: windows.d7/d30/d365 {days,bias,mape,ratio,sollKwh,istKwh}, byTemperature[{from,to,…}], decomposition, journalDays, updated
+$acc = LFC_GetAccuracy(int $InstanzID);
+
+// Tageseinträge der vergangenen $days Tage (1 … 365) plus heute/morgen, neueste zuerst:
+// date, sollKwh, istKwh, errorPct, sollBaseKwh/sollDevicesKwh/istBaseKwh/istDevicesKwh, tempForecast, tempForecastSource
+// (owm|pvf|daily|ident; clim|last|base = nur ein Normalwert), tempActual, dayType, presence, neighbors, deviceLevel, weatherKwh,
+// flags (special|gap|low), hasInputs, evaluated
+$j = LFC_GetJournal(int $InstanzID, int $days);
+```
+
+Mit abgelaufener Probezeit liefern beide `licensed = false` und leere Werte; das Journal selbst bleibt erhalten.
 
 ## Öffentliche Funktionen
 

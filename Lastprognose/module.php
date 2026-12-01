@@ -18,6 +18,12 @@
 // Archive Control Modul-GUID (Kernmodul)
 define('LFC_ARCHIVE_GUID', '{43192F0B-135B-4CE7-A0A7-1475603F3060}');
 
+// Prognose-Journal (Build 202): ein kompakter Eintrag je Tag über ein Jahr (Soll, Eingaben, Ist), Grundlage der Güte-Auswertung.
+define('LFC_CONTRACT_ACCURACY', '1.0');   // GetAccuracy / GetJournal (rein lesend, kein Archivzugriff beim Abruf)
+define('LFC_JOURNAL_DAYS',      365);     // so viele Kalendertage bleiben im Journal
+define('LFC_JOURNAL_IST_DAYS',  30);      // so weit zurück wird das Ist nachgetragen (ältere Tage ohne Ist bleiben ohne Auswertung)
+define('LFC_JOURNAL_RECHECK',   2);       // die jüngsten Tage werden bei jedem Lauf neu gemessen (späte Stundenaggregate des Archivs)
+
 // Vertragsversion (Verbund-Konvention, additiv). Major.Minor; Major nur bei
 // Bruch, Kompatibilität nur innerhalb derselben Major. Fehlend = '1.0'.
 // Minor-Bump 1.0→1.1 (20.08.2026, additiv, mit EMS abgestimmt): gültiger
@@ -119,6 +125,10 @@ class Lastprognose extends IPSModule
     private $maxDayKwhCache = null;
     // Grundlast-p50 je Offset aus dem letzten computeForecast() (vor dem Geräteanteil) — für die Residuen-Basis im Snapshot.
     private $baseP50 = [];
+    // Eingaben der letzten Berechnung je Offset (Journal, Build 202): Vorhersagetemperatur samt Quelle, Tagtyp, Anwesenheit, Nachbarn, Pegel.
+    private $fcInputs = [];
+    // Quelle der Vorhersagetemperatur aus buildForecastTemps(): 'owm' | 'pvf' | 'daily' | 'ident' | '' (nichts geliefert).
+    private $fcTempSource = '';
 
     // Bibliotheks-GUID (aus library.json "id", NICHT die Modul-GUID) — für
     // VersionLabel() im Doku-Panel (SUITE.md „Einheitliche Formular-Optik").
@@ -135,8 +145,9 @@ class Lastprognose extends IPSModule
     // Ausschluss (Punkt 3) war seit der Einführung fehlerhaft (schloss
     // ALLE Tage aus statt nur die betroffenen) und wurde erst mit dem
     // EMS-Events-Wrapper-Fix zuverlässig — Wortlaut entsprechend geschärft.
-    private const NEWS_VERSION = '0.30 (Build 176)';
+    private const NEWS_VERSION = '0.31 (Build 202)';
     private const NEWS_ITEMS = [
+        '📒 New: forecast journal and the panel “Forecast accuracy (journal)”. The module now keeps one entry per day for up to a year (forecast, what it knew at that moment, measured consumption) and evaluates it: bias and error over 7, 30 and 365 days, by outdoor temperature and by cause (weather, devices, base load). Other modules read it with LFC_GetAccuracy and LFC_GetJournal. The forecast itself does not change.',
         '🔌 Fixed: deduction list. Only positive values are subtracted from the house consumption now; a negative value (reversed sign, feed-in, noise around 0) used to ADD load and made the learned base load too high. Negative values count as 0.',
         '🔑 New: license for commercial use. If the plant (taken from the PV forecast module, otherwise from the EMS) is above 30 kWp PV power or 30 kW inverter power, it counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.',
         '🔤 Form: shorter field labels – the explanation now sits in its own line below the field instead of being cut off in the label (house consumption, presence, location, heating and cooling limit, devices …). Nothing changes in how the fields work.',
@@ -306,6 +317,8 @@ class Lastprognose extends IPSModule
         // ── Timer ───────────────────────────────────────────────────
         // Tages-Snapshots der Prognose (für spätere Soll-vs-Ist-Kontrolle je Tag)
         $this->RegisterAttributeString('LFC_Snapshots', '');
+        // Prognose-Journal (Build 202): je Tag Soll, Eingaben und Ist, bis zu einem Jahr (siehe journalRecord/journalComplete).
+        $this->RegisterAttributeString('LFC_Journal', '');
         // Empirische Quantile der Prognosefehler (Ist/Soll) für Band/Korrektur.
         $this->RegisterAttributeString('LFC_Residuals', '');
         // 0 = aus (Band aus k-NN-Nachbarn), 1 = Band aus Residuen,
@@ -367,6 +380,11 @@ class Lastprognose extends IPSModule
         $unitOpen = (strpos($lines['ConnStatusUnit'], '⚠️') === 0 || strpos($lines['ConnStatusUnit'], '✏️') === 0);
         $this->patchElementByName($form['elements'], 'UnitOverridePanel', ['expanded' => $unitOpen]);
 
+        // Güte-Panel aus dem Journal (Build 202): reine Anzeige der gespeicherten Werte
+        foreach ($this->journalFormLines() as $name => $patch) {
+            $this->patchElementByName($form['elements'], $name, $patch);
+        }
+
         // Fachpanels nach der Einstellung „Formular: Aufbau“ ordnen, auf-/zuklappen oder ausblenden
         // (SUITE.md 3a). Oben stehen Wozu, Neu und Dokumentation fest, unten Aufbau, Forum und Lizenz.
         $free   = $this->takeFachPanels($form['elements']);
@@ -426,7 +444,7 @@ class Lastprognose extends IPSModule
     }
 
     /** Fachpanels des Formulars: Schlüssel => Name des ExpansionPanels in form.json, in Standardreihenfolge. */
-    private const FACH_PANELS = ['allgemein' => 'PanelAllgemein', 'daten' => 'PanelDaten', 'temperatur' => 'PanelTemperatur', 'anwesenheit' => 'PanelAnwesenheit', 'modell' => 'PanelModell', 'geraete' => 'PanelGeraete'];
+    private const FACH_PANELS = ['allgemein' => 'PanelAllgemein', 'daten' => 'PanelDaten', 'temperatur' => 'PanelTemperatur', 'anwesenheit' => 'PanelAnwesenheit', 'modell' => 'PanelModell', 'geraete' => 'PanelGeraete', 'guete' => 'PanelGuete'];
 
     /**
      * Reihenfolge und Aufklapp-Zustand der Fachpanels aus der Einstellung „FormLayout“ (SUITE.md
@@ -1366,7 +1384,8 @@ class Lastprognose extends IPSModule
                 $this->SetValue($idents[$offset], json_encode($fc));
                 $this->SetValue($kwhIds[$offset], round($fc['kwh'], 2));
             }
-            $this->saveSnapshot($fcs);
+            $newSnaps = $this->saveSnapshot($fcs);
+            $this->journalUpdate($fcs, $newSnaps);
             $this->evaluateAccuracy();
 
             // Optional: separate WP-/Klima-Prognose über den vollen Horizont
@@ -1604,6 +1623,19 @@ class Lastprognose extends IPSModule
 
         // Ø-Leistung (W) je Slot → Energie mit Slot-Dauer in Stunden.
         $kwh = array_sum($mean) * $this->slotHours() / 1000.0;
+
+        // Eingaben dieser Berechnung für das Journal (Build 202): was das Modell wusste, als es „kwh“ sagte.
+        $tinfo = $this->forecastTempInfo($targetTs);
+        $lvl = [];
+        if ($wp !== null) {
+            foreach ($this->wpDevices() as $dev) {
+                if ($this->wpModel($dev['var'], $dev['mode']) !== null) { $lvl[] = round($this->wpLevel($dev['var'], $dev['mode']), 2); }
+            }
+        }
+        $this->fcInputs[$offset] = [
+            'tf' => round((float)$tinfo['t'], 1), 'ts' => (string)$tinfo['src'], 'dt' => (int)$tf['dt'],
+            'pr' => round((float)$tf['pres'], 2), 'nb' => count($neighbors), 'lv' => $lvl,
+        ];
 
         $fc = [
             'contractVersion' => LFC_CONTRACT_FORECAST,
@@ -1849,6 +1881,11 @@ class Lastprognose extends IPSModule
         if ($excluded > 0) {
             $txt .= ' | ' . $this->t('%d day(s) excluded due to a special effect', $excluded);
         }
+        // Journal (Build 202): das längere Fenster neben den 14 Tagen der Snapshots
+        $js = $this->journalSummary($this->journalRows($this->journalLoad(), 30));
+        if ($js['days'] >= 3) {
+            $txt .= ' | ' . $this->t('📒 Journal %d days: bias %s %% · actual/forecast ×%s', $js['days'], $this->numS($js['bias']), $this->num2($js['ratio']));
+        }
         if ($this->specialEventsVersionMismatch !== null) {
             $txt .= ' | ' . $this->t('⚠️ EMS contract %s not supported (major %d expected) — special-effect exclusion inactive, check for a module update',
                 $this->specialEventsVersionMismatch, self::EMS_EVENTS_MAJOR);
@@ -1931,9 +1968,11 @@ class Lastprognose extends IPSModule
      * Speichert je Tag genau einen Prognose-Snapshot (Soll): heute + morgen,
      * jeweils nur wenn für das Datum noch keiner existiert → jeder Tag behält
      * den frühesten (Day-Ahead-)Stand. Auf die letzten 14 Tage begrenzt.
+     * Rückgabe: die in diesem Lauf NEU angelegten Snapshots (Datum => Offset) — nur für sie kennt das Journal die Eingaben.
      */
-    private function saveSnapshot(array $fcs)
+    private function saveSnapshot(array $fcs): array
     {
+        $new = [];
         $snaps = json_decode((string)$this->ReadAttributeString('LFC_Snapshots'), true);
         if (!is_array($snaps)) { $snaps = []; }
 
@@ -1954,11 +1993,391 @@ class Lastprognose extends IPSModule
                 'target'     => !empty($fc['wpIncluded']) ? 'total' : 'base',
                 'baseP50'    => $this->baseP50[$offset] ?? $fc['p50'],
             ];
+            $new[$date] = $offset;
         }
 
         krsort($snaps);
         $snaps = array_slice($snaps, 0, 14, true);
         $this->WriteAttributeString('LFC_Snapshots', json_encode($snaps));
+        return $new;
+    }
+
+    // ----------------------------------------------------------------
+    //  Prognose-Journal (Build 202)
+    // ----------------------------------------------------------------
+    //
+    // Je Tag ein kompakter Eintrag (nur Zahlen, kein Profil), bis zu LFC_JOURNAL_DAYS Kalendertage:
+    //   Soll    k = kWh des ersten (Day-Ahead-)Stands, tg = Ziel ('total' | 'base' | 'legacy', wie im Snapshot), g = Berechnungszeit,
+    //           kb/kw = Grundlast/Geräteanteil in kWh (nur mit eingerechneten Geräten)
+    //   Eingaben tf = Vorhersagetemperatur (°C), ts = Quelle, dt = Tagtyp, pr = Anwesenheit, nb = Nachbartage, lv = Pegelfaktor je Gerät
+    //           (fehlen bei Einträgen, die aus den älteren Snapshots stammen: bf = 1)
+    //   Ist     i = gemessene kWh (Ziel wie tg), ib = Grundlast, iw = Geräte, ti = Tagesmitteltemperatur,
+    //           dw = Anteil der Temperaturabweichung an Soll−Ist (kWh, + = Soll zu hoch), fl = Marken ('sp' Sondereffekt,
+    //           'gap' keine Messwerte, 'low' unter 0,5 kWh), ev = Zeit der Messung
+    // Marken-Tage und Tage ohne Ist zählen nicht für die Auswertung (wie in evaluateAccuracy()).
+
+    /** Journal aus dem Attribut: Datum (Y-m-d) => Eintrag. */
+    private function journalLoad(): array
+    {
+        $j = json_decode((string)$this->ReadAttributeString('LFC_Journal'), true);
+        return is_array($j) ? $j : [];
+    }
+
+    /** Journal speichern: neueste LFC_JOURNAL_DAYS Tage, nur bei Änderung schreiben. */
+    private function journalSave(array $j): void
+    {
+        krsort($j);
+        $json = json_encode(array_slice($j, 0, LFC_JOURNAL_DAYS, true));
+        if ($json !== (string)$this->ReadAttributeString('LFC_Journal')) {
+            $this->WriteAttributeString('LFC_Journal', $json);
+        }
+    }
+
+    /**
+     * Pflegt das Journal bei jedem Neuaufbau: neue Day-Ahead-Stände mit ihren Eingaben eintragen, Tage der älteren Snapshots ohne
+     * Eintrag (erster Lauf nach dem Update) nur mit dem Soll nachtragen, danach das Ist der vergangenen Tage messen.
+     * Ein Fehler hier darf die Prognose nie verhindern.
+     */
+    private function journalUpdate(array $fcs, array $newSnaps): void
+    {
+        try {
+            $j = $this->journalLoad();
+            foreach ($newSnaps as $date => $offset) {
+                if (isset($j[$date]) || !isset($fcs[$offset])) { continue; }
+                $j[$date] = $this->journalEntry($fcs[$offset], $this->fcInputs[$offset] ?? []);
+            }
+            $snaps = json_decode((string)$this->ReadAttributeString('LFC_Snapshots'), true);
+            foreach (is_array($snaps) ? $snaps : [] as $date => $sn) {
+                if (isset($j[$date]) || (float)($sn['kwh'] ?? 0) <= 0) { continue; }
+                $j[$date] = ['k' => round((float)$sn['kwh'], 2), 'tg' => (string)($sn['target'] ?? 'legacy'), 'bf' => 1];
+            }
+            $this->journalSave($this->journalComplete($j));
+        } catch (\Throwable $e) {
+            $this->log(LFC_LOG_BASIC, $this->t('Forecast journal not updated: %s', $e->getMessage()));
+        }
+    }
+
+    /** Journal-Eintrag (Soll und Eingaben) aus einer frisch berechneten Tagesprognose. */
+    private function journalEntry(array $fc, array $in): array
+    {
+        $e = ['k' => round((float)($fc['kwh'] ?? 0), 2), 'tg' => !empty($fc['wpIncluded']) ? 'total' : 'base', 'g' => (int)($fc['generated'] ?? 0)];
+        if (isset($fc['kwhBase'], $fc['kwhWp'])) {
+            $e['kb'] = round((float)$fc['kwhBase'], 2);
+            $e['kw'] = round((float)$fc['kwhWp'], 2);
+        }
+        return array_merge($e, array_intersect_key($in, array_flip(['tf', 'ts', 'dt', 'pr', 'nb', 'lv'])));
+    }
+
+    /**
+     * Misst das Ist der vergangenen Tage nach: jeder Tag ohne Messung, dazu die jüngsten LFC_JOURNAL_RECHECK Tage noch einmal
+     * (das letzte Stundenaggregat des Archivs kann gleich nach Mitternacht noch fehlen). Ältere Tage als LFC_JOURNAL_IST_DAYS
+     * bleiben ohne Ist. Sondereffekte holt EMS_GetSpecialEvents (ohne EMS leer).
+     */
+    private function journalComplete(array $j): array
+    {
+        $today   = strtotime('today');
+        $oldest  = strtotime('today -' . LFC_JOURNAL_IST_DAYS . ' days');
+        $recheck = strtotime('today -' . LFC_JOURNAL_RECHECK . ' days');
+        $events  = null;
+        foreach ($j as $date => $e) {
+            $ts = strtotime((string)$date);
+            if ($ts === false || $ts >= $today || $ts < $oldest) { continue; }
+            if (isset($e['ev']) && $ts < $recheck) { continue; }
+            if ($events === null) { $events = $this->fetchSpecialEvents(LFC_JOURNAL_IST_DAYS); }
+            $j[$date] = $this->journalMeasure($e, (string)$date, $ts, $events);
+        }
+        return $j;
+    }
+
+    /** Ist eines Tages in den Eintrag schreiben (Messwerte, Temperatur, Geräteanteil, Wetteranteil, Marken). */
+    private function journalMeasure(array $e, string $date, int $ts, array $events): array
+    {
+        $tg = (string)($e['tg'] ?? 'legacy');
+        foreach (['i', 'ib', 'iw', 'ti', 'dw', 'fl'] as $k) { unset($e[$k]); }
+        $fl = [];
+        if ($this->dayHasSpecialEvent($events, $ts, $this->dayEndExclusive($ts) - 1, 'load')) { $fl[] = 'sp'; }
+        $prof = $this->getDayProfile($ts, in_array($tg, ['total', 'base'], true) ? $tg : 'legacy');
+        if ($prof === null) {
+            $fl[] = 'gap';
+        } else {
+            $kwh = array_sum($prof) * $this->slotHours() / 1000.0;
+            $e['i'] = round($kwh, 2);
+            if ($kwh < 0.5) { $fl[] = 'low'; }
+            if ($tg === 'total') {
+                $bp = $this->getDayProfile($ts, 'base');
+                if ($bp !== null) { $e['ib'] = round(array_sum($bp) * $this->slotHours() / 1000.0, 2); }
+                $iw = $this->journalDeviceKwh($date);
+                if ($iw !== null) { $e['iw'] = round($iw, 2); }
+            }
+            $t = $this->dailyMean($this->ReadPropertyInteger('VAR_TempHistory'), $ts);
+            if ($t !== null) { $e['ti'] = round($t, 1); }
+            $dw = $this->journalWeatherEffect($e);
+            if ($dw !== null) { $e['dw'] = round($dw, 2); }
+        }
+        if ($fl !== []) { $e['fl'] = $fl; }
+        $e['ev'] = time();
+        return $e;
+    }
+
+    /** Gemessene kWh der temperaturabhängigen Geräte (Wärmepumpe/Klima) an einem Tag, aus der Gerätehistorie; null ohne Wert. */
+    private function journalDeviceKwh(string $date)
+    {
+        $sum = 0.0; $any = false;
+        foreach ($this->wpUsableVarIds() as $vid) {
+            foreach ($this->wpHistory($vid) as $row) {
+                if (date('Y-m-d', $row['ts']) === $date) { $sum += max(0.0, $row['kwh']); $any = true; break; }
+            }
+        }
+        return $any ? $sum : null;
+    }
+
+    /**
+     * Anteil der Temperaturabweichung an Soll−Ist in kWh (+ = Soll zu hoch): wie viel der Geräteanteil mit der tatsächlichen statt
+     * der vorhergesagten Tagestemperatur anders ausgefallen wäre (Regression je Gerät, mit dem damaligen Pegelfaktor).
+     * null ohne Vorhersage-/Ist-Temperatur oder ohne Geräteanteil im Soll.
+     */
+    private function journalWeatherEffect(array $e)
+    {
+        if (!isset($e['tf'], $e['ti'], $e['kw'])) { return null; }
+        $devs = [];
+        foreach ($this->wpDevices() as $dev) {
+            if ($this->wpModel($dev['var'], $dev['mode']) !== null) { $devs[] = $dev; }
+        }
+        if ($devs === []) { return null; }
+        $lv = (array)($e['lv'] ?? []);
+        $useLv = (count($lv) === count($devs));
+        $dw = 0.0;
+        foreach ($devs as $i => $dev) {
+            $f = $useLv ? (float)$lv[$i] : 1.0;
+            $dw += ($this->wpRegression($dev['var'], $dev['mode'], (float)$e['tf']) - $this->wpRegression($dev['var'], $dev['mode'], (float)$e['ti'])) * $f;
+        }
+        return $dw;
+    }
+
+    /** Auswertbare Tage der letzten $days Tage: Ist vorhanden, kein Sondereffekt, keine Lücke, nicht unter 0,5 kWh. Neueste zuerst. */
+    private function journalRows(array $j, int $days): array
+    {
+        $oldest = date('Y-m-d', strtotime('today -' . max(1, $days) . ' days'));
+        krsort($j);
+        $rows = [];
+        foreach ($j as $date => $e) {
+            if ($date < $oldest) { break; }
+            if (!isset($e['i']) || (float)($e['k'] ?? 0) <= 0 || (float)$e['i'] < 0.5 || !empty($e['fl'])) { continue; }
+            $rows[$date] = $e;
+        }
+        return $rows;
+    }
+
+    /**
+     * Kennzahlen über Tage: Bias und |Ø-Fehler| in % mit dem Vorzeichen von evaluateAccuracy() ((Soll−Ist)/Ist, POSITIV = Prognose zu hoch),
+     * dazu `ratio` = Summe Ist / Summe Soll (GRÖSSER ALS 1 = Prognose zu niedrig, wie der Lastfaktor des EMS). Ohne Tage alles null.
+     */
+    private function journalSummary(array $rows): array
+    {
+        $n = count($rows);
+        if ($n === 0) { return ['days' => 0, 'bias' => null, 'mape' => null, 'ratio' => null, 'sollKwh' => null, 'istKwh' => null]; }
+        $err = []; $sk = 0.0; $si = 0.0;
+        foreach ($rows as $e) {
+            $err[] = ((float)$e['k'] - (float)$e['i']) / (float)$e['i'] * 100.0;
+            $sk += (float)$e['k']; $si += (float)$e['i'];
+        }
+        return [
+            'days'    => $n,
+            'bias'    => round(array_sum($err) / $n, 1),
+            'mape'    => round(array_sum(array_map('abs', $err)) / $n, 1),
+            'ratio'   => round($si / $sk, 3),
+            'sollKwh' => round($sk / $n, 1),
+            'istKwh'  => round($si / $n, 1),
+        ];
+    }
+
+    /** Auswertung nach der tatsächlichen Tagesmitteltemperatur (Klassen unter 2 °C, 2 bis unter 8 °C, ab 8 °C). */
+    private function journalByTemperature(array $rows): array
+    {
+        $out = [];
+        foreach ([[null, 2.0], [2.0, 8.0], [8.0, null]] as $c) {
+            $sel = array_filter($rows, function ($e) use ($c) {
+                if (!isset($e['ti'])) { return false; }
+                return ($c[0] === null || $e['ti'] >= $c[0]) && ($c[1] === null || $e['ti'] < $c[1]);
+            });
+            $out[] = array_merge(['from' => $c[0], 'to' => $c[1]], $this->journalSummary($sel));
+        }
+        return $out;
+    }
+
+    /**
+     * Woher die Abweichung kommt, Ø in kWh je Tag über Tage mit allen Teilwerten (Ziel 'total', Geräteanteil im Soll):
+     * weather = Temperaturabweichung, devices = übriger Geräteanteil (Pegel/Modell), base = Grundlast, rest = Rundung und Abzugsliste.
+     * Vorzeichen wie bias: + = Soll zu hoch. Alle Teile zusammen = Ø(Soll−Ist).
+     */
+    private function journalDecomposition(array $rows): array
+    {
+        $sel = array_filter($rows, function ($e) {
+            return ($e['tg'] ?? '') === 'total' && isset($e['kb'], $e['kw'], $e['ib'], $e['iw'], $e['dw']);
+        });
+        $n = count($sel);
+        if ($n === 0) { return ['days' => 0, 'weather' => null, 'devices' => null, 'base' => null, 'rest' => null, 'total' => null]; }
+        $w = $d = $b = $r = $t = 0.0;
+        foreach ($sel as $e) {
+            $tot = (float)$e['k'] - (float)$e['i'];
+            $dw  = (float)$e['dw'];
+            $dd  = ((float)$e['kw'] - (float)$e['iw']) - $dw;
+            $db  = (float)$e['kb'] - (float)$e['ib'];
+            $w += $dw; $d += $dd; $b += $db; $t += $tot; $r += $tot - $dw - $dd - $db;
+        }
+        return ['days' => $n, 'weather' => round($w / $n, 2), 'devices' => round($d / $n, 2), 'base' => round($b / $n, 2), 'rest' => round($r / $n, 2), 'total' => round($t / $n, 2)];
+    }
+
+    /** Zeitpunkt der jüngsten Messung im Journal (0 = keine). */
+    private function journalUpdated(array $j): int
+    {
+        $u = 0;
+        foreach ($j as $e) { $u = max($u, (int)($e['ev'] ?? 0)); }
+        return $u;
+    }
+
+    /**
+     * Strukturierte Güte aus dem Journal (Vertrag LFC_CONTRACT_ACCURACY 1.0), rein lesend — kein Archiv-, kein Wetterabruf.
+     * ACHTUNG VORZEICHEN (wie bei PVF_GetAccuracy, bewusst nebeneinander festgehalten): `bias` = (Soll−Ist)/Ist in %, POSITIV = Prognose
+     * zu HOCH; `ratio` = Summe Ist / Summe Soll, GRÖSSER ALS 1 = Prognose zu NIEDRIG (derselbe Sinn wie der Lastfaktor im EMS).
+     * Zerlegung `decomposition` in kWh je Tag mit dem Vorzeichen von `bias`. `days` = 0 und die Kennzahlen null, solange nichts auswertbar ist.
+     * Tage mit Sondereffekt, Messlücke oder unter 0,5 kWh zählen nicht.
+     * Aufbau: windows.d7/d30/d365 {days,bias,mape,ratio,sollKwh,istKwh}, byTemperature[{from,to,…wie windows}] nach der tatsächlichen
+     * Tagesmitteltemperatur (null = offen), decomposition {days,weather,devices,base,rest,total}, journalDays (Einträge), updated (Unix-Zeit).
+     */
+    public function GetAccuracy()
+    {
+        $head = ['contractVersion' => LFC_CONTRACT_ACCURACY, 'contractType' => 'accuracy', 'kind' => 'load'];
+        $j = $this->journalLoad();
+        if ($this->licensePaused()) {
+            return $head + ['licensed' => false, 'journalDays' => 0, 'updated' => 0, 'windows' => ['d7' => $this->journalSummary([]), 'd30' => $this->journalSummary([]), 'd365' => $this->journalSummary([])],
+                'byTemperature' => $this->journalByTemperature([]), 'decomposition' => $this->journalDecomposition([])];
+        }
+        $r365 = $this->journalRows($j, 365);
+        return $head + [
+            'licensed'      => true,
+            'journalDays'   => count($j),
+            'updated'       => $this->journalUpdated($j),
+            'windows'       => ['d7' => $this->journalSummary($this->journalRows($j, 7)), 'd30' => $this->journalSummary($this->journalRows($j, 30)), 'd365' => $this->journalSummary($r365)],
+            'byTemperature' => $this->journalByTemperature($r365),
+            'decomposition' => $this->journalDecomposition($this->journalRows($j, 30)),
+        ];
+    }
+
+    /**
+     * Tageseinträge des Journals (Vertrag LFC_CONTRACT_ACCURACY 1.0): die vergangenen $days Kalendertage (1 … 365) plus heute und die schon berechneten kommenden Tage, neueste zuerst, rein lesend.
+     * Je Tag: date, sollKwh, istKwh (null = noch nicht gemessen), errorPct ((Soll−Ist)/Ist, + = zu hoch), sollBaseKwh/sollDevicesKwh/
+     * istBaseKwh/istDevicesKwh, tempForecast/tempForecastSource/tempActual (°C; Quelle owm, pvf, daily, ident oder clim/last/base = nur ein
+     * Normalwert, keine Vorhersage), dayType (0 Werktag, 1 Samstag, 2 Sonntag/Feiertag), presence, neighbors, deviceLevel[], weatherKwh,
+     * flags[] (special = Sondereffekt, gap = keine Messwerte, low = unter 0,5 kWh), hasInputs (false = nur das Soll war bekannt).
+     * Nicht gemessene Felder sind null. `evaluated` = true, wenn der Tag in die Auswertung eingeht.
+     */
+    public function GetJournal(int $days)
+    {
+        $days = max(1, min(LFC_JOURNAL_DAYS, $days));
+        $head = ['contractVersion' => LFC_CONTRACT_ACCURACY, 'contractType' => 'accuracy', 'kind' => 'load'];
+        if ($this->licensePaused()) { return $head + ['licensed' => false, 'days' => []]; }
+        $j = $this->journalLoad();
+        krsort($j);
+        $oldest = date('Y-m-d', strtotime('today -' . $days . ' days'));
+        $flagName = ['sp' => 'special', 'gap' => 'gap', 'low' => 'low'];
+        $out = [];
+        foreach ($j as $date => $e) {
+            if ($date < $oldest) { break; }
+            $flags = [];
+            foreach ((array)($e['fl'] ?? []) as $f) { $flags[] = $flagName[$f] ?? (string)$f; }
+            $soll = (float)($e['k'] ?? 0);
+            $ist = isset($e['i']) ? (float)$e['i'] : null;
+            $out[] = [
+                'date' => (string)$date, 'sollKwh' => $soll, 'istKwh' => $ist,
+                'errorPct' => ($ist !== null && $ist > 0) ? round(($soll - $ist) / $ist * 100.0, 1) : null,
+                'sollBaseKwh' => $e['kb'] ?? null, 'sollDevicesKwh' => $e['kw'] ?? null, 'istBaseKwh' => $e['ib'] ?? null, 'istDevicesKwh' => $e['iw'] ?? null,
+                'tempForecast' => $e['tf'] ?? null, 'tempForecastSource' => $e['ts'] ?? null, 'tempActual' => $e['ti'] ?? null,
+                'dayType' => $e['dt'] ?? null, 'presence' => $e['pr'] ?? null, 'neighbors' => $e['nb'] ?? null, 'deviceLevel' => $e['lv'] ?? null,
+                'weatherKwh' => $e['dw'] ?? null, 'flags' => $flags, 'hasInputs' => empty($e['bf']),
+                'evaluated' => ($ist !== null && $ist >= 0.5 && $soll > 0 && $flags === []),
+                'generated' => (int)($e['g'] ?? 0), 'measured' => (int)($e['ev'] ?? 0),
+            ];
+        }
+        return $head + ['licensed' => true, 'days' => $out];
+    }
+
+    /** Zahl mit Vorzeichen (+ für positive Werte) und einer Nachkommastelle in der Schreibweise der Sprache. */
+    private function numS(float $v): string
+    {
+        return ($v > 0.05 ? '+' : '') . $this->num($v);
+    }
+
+    /** Zahl mit zwei Nachkommastellen in der Schreibweise der Sprache (Faktoren). */
+    private function num2(float $v): string
+    {
+        return number_format($v, 2, $this->t('.'), '');
+    }
+
+    /**
+     * Zeilen des Güte-Panels aus dem Journal: Name des Labels => ['caption' => Text, 'visible' => bool].
+     * Reine Anzeige aus dem gespeicherten Journal, kein Archivzugriff. Zeilen ohne Inhalt bleiben unsichtbar.
+     */
+    private function journalFormLines(): array
+    {
+        $j = $this->journalLoad();
+        $r365 = $this->journalRows($j, 365);
+        $lines = [];
+        $hide = ['caption' => '', 'visible' => false];
+        if (count($r365) === 0) {
+            $lines['GueteEmpty'] = ['caption' => $this->t('ℹ️ No evaluable days yet (%d journal entries so far). Every day the forecast is stored and, from the next day on, compared with the measured consumption; the first evaluation appears after the first complete day.', count($j)), 'visible' => true];
+        } else {
+            $lines['GueteEmpty'] = $hide;
+        }
+        foreach ([7 => 'GueteLine7', 30 => 'GueteLine30', 365 => 'GueteLine365'] as $days => $name) {
+            $s = $this->journalSummary($this->journalRows($j, $days));
+            if ($s['days'] === 0) { $lines[$name] = $hide; continue; }
+            $lines[$name] = ['visible' => true, 'caption' => $this->t(
+                'Last %d days: %d evaluated · bias %s %% · |Ø error| %s %% · actual/forecast ×%s · Ø %s kWh forecast, %s kWh actual per day',
+                $days, $s['days'], $this->numS($s['bias']), $this->num($s['mape']), $this->num2($s['ratio']), $this->num($s['sollKwh']), $this->num($s['istKwh']))];
+        }
+        // Nach der tatsächlichen Temperatur
+        $parts = [];
+        foreach ($this->journalByTemperature($r365) as $c) {
+            $name = ($c['from'] === null) ? $this->t('below %d °C', (int)$c['to']) : (($c['to'] === null) ? $this->t('from %d °C', (int)$c['from']) : $this->t('%d to %d °C', (int)$c['from'], (int)$c['to']));
+            $parts[] = ($c['days'] > 0)
+                ? $this->t('%s: %d days, bias %s %%, ×%s', $name, $c['days'], $this->numS($c['bias']), $this->num2($c['ratio']))
+                : $this->t('%s: no days', $name);
+        }
+        $lines['GueteLineTemp'] = ($r365 === []) ? $hide : ['visible' => true, 'caption' => $this->t('By actual outdoor temperature (last year): %s', implode(' · ', $parts))];
+        // Woher die Abweichung kommt
+        $d = $this->journalDecomposition($this->journalRows($j, 30));
+        $lines['GueteLineParts'] = ($d['days'] === 0) ? $hide : ['visible' => true, 'caption' => $this->t(
+            'Where the deviation comes from (Ø of %d days in the last 30, kWh per day, + = forecast too high): weather %s · devices %s · base load %s · rest %s · together %s',
+            $d['days'], $this->numS($d['weather']), $this->numS($d['devices']), $this->numS($d['base']), $this->numS($d['rest']), $this->numS($d['total']))];
+        // Letzte Tage
+        $lines['GueteDaysHead'] = ($j === []) ? $hide : ['visible' => true, 'caption' => $this->t('Last days (forecast · actual · deviation · outdoor temperature forecast / actual):')];
+        krsort($j);
+        $i = 0;
+        foreach ($j as $date => $e) {
+            if ($i >= 14) { break; }
+            if (strtotime((string)$date) >= strtotime('today')) { continue; }   // heute und Zukunft: noch kein Ist
+            $soll = (float)($e['k'] ?? 0);
+            $ist = isset($e['i']) ? (float)$e['i'] : null;
+            $note = [];
+            foreach ((array)($e['fl'] ?? []) as $f) {
+                if ($f === 'sp') { $note[] = $this->t('⚠️ special effect, not counted'); }
+                if ($f === 'gap') { $note[] = $this->t('⚠️ no measured values'); }
+                if ($f === 'low') { $note[] = $this->t('⚠️ under 0.5 kWh, not counted'); }
+            }
+            if ($ist === null && empty($e['fl'])) { $note[] = $this->t('ℹ️ not measured yet'); }
+            if (!empty($e['bf'])) { $note[] = $this->t('ℹ️ inputs unknown (from the older snapshot)'); }
+            if (in_array((string)($e['ts'] ?? ''), ['clim', 'last', 'base'], true)) { $note[] = $this->t('ℹ️ no weather forecast, only a normal value'); }
+            $lines['GueteDay' . $i] = ['visible' => true, 'caption' => $this->t(
+                '%s: %s kWh · %s kWh · %s · %s / %s °C%s',
+                date('d.m.', strtotime((string)$date)), $this->num($soll), ($ist !== null ? $this->num($ist) : '–'),
+                ($ist !== null && $ist > 0 ? $this->numS(($soll - $ist) / $ist * 100.0) . ' %' : '–'),
+                isset($e['tf']) ? $this->num((float)$e['tf']) : '–', isset($e['ti']) ? $this->num((float)$e['ti']) : '–',
+                $note === [] ? '' : ' · ' . implode(' · ', $note))];
+            $i++;
+        }
+        for (; $i < 14; $i++) { $lines['GueteDay' . $i] = $hide; }
+        return $lines;
     }
 
     // ----------------------------------------------------------------
@@ -2738,7 +3157,17 @@ class Lastprognose extends IPSModule
 
     private function forecastTemp(int $ts)
     {
+        return $this->forecastTempInfo($ts)['t'];
+    }
+
+    /**
+     * Vorhersagetemperatur eines Tages samt Quelle (für das Journal): ['t' => °C, 'src' => 'owm'|'pvf'|'daily'|'ident'|'clim'|'last'|'base'].
+     * 'clim' = saisonales Normal, 'last' = gestriger Mittelwert, 'base' = Heizgrenze als letzter Ausweg (keine echte Vorhersage).
+     */
+    private function forecastTempInfo(int $ts): array
+    {
         if ($this->fcTempCache === null) {
+            $this->fcTempSource = '';
             $this->fcTempCache = $this->buildForecastTemps();
         }
         // Auf lokale Mitternacht normiert VOR der Division — sonst würde ein
@@ -2746,13 +3175,13 @@ class Lastprognose extends IPSModule
         // (23h/25h-Tag dazwischen) im Grenzfall falsch runden.
         $offset = (int)round((strtotime('today', $ts) - strtotime('today')) / 86400);
         if (isset($this->fcTempCache[$offset]) && $this->fcTempCache[$offset] !== null) {
-            return $this->fcTempCache[$offset];
+            return ['t' => $this->fcTempCache[$offset], 'src' => $this->fcTempSource];
         }
         // Fallback-Kaskade: saisonales Normal (Klimatologie) → gestern → Basis.
         $clim = $this->climatologyTemp($ts);
-        if ($clim !== null) { return $clim; }
+        if ($clim !== null) { return ['t' => $clim, 'src' => 'clim']; }
         $t = $this->dailyMean($this->ReadPropertyInteger('VAR_TempHistory'), strtotime('yesterday'));
-        return ($t !== null) ? $t : $this->ReadPropertyFloat('LFC_HDD_Base');
+        return ($t !== null) ? ['t' => $t, 'src' => 'last'] : ['t' => $this->ReadPropertyFloat('LFC_HDD_Base'), 'src' => 'base'];
     }
 
     /**
@@ -2766,9 +3195,11 @@ class Lastprognose extends IPSModule
 
         switch ($mode) {
             case LFC_FC_DAILY:
+                $this->fcTempSource = 'daily';
                 return $this->forecastFromDailyVars();
 
             case LFC_FC_IDENT:
+                $this->fcTempSource = 'ident';
                 return $this->forecastFromIdentPattern();
 
             case LFC_FC_AUTO:
@@ -2781,13 +3212,14 @@ class Lastprognose extends IPSModule
                         0, LFC_OWM_MAX_SLOTS
                     );
                     if (array_filter($res, function ($v) { return $v !== null; }) !== []) {
+                        $this->fcTempSource = 'owm';
                         return $res;
                     }
                     $this->log(LFC_LOG_VERBOSE, $this->t('OWM found, but no hourly forecast (enabled?)'));
                 }
                 // Zweite Quelle (Build 152): Temperaturvorhersage der PVPrognose (Open-Meteo).
                 $pvf = $this->pvfTemperatures();
-                if ($pvf !== null) { return $pvf['days']; }
+                if ($pvf !== null) { $this->fcTempSource = 'pvf'; return $pvf['days']; }
                 // Sonst leer lassen → Klimatologie übernimmt in forecastTemp.
                 return $this->emptyTempForecast();
         }
@@ -3095,20 +3527,25 @@ class Lastprognose extends IPSModule
      */
     private function wpDeviceForecast(int $vid, int $mode, int $offset)
     {
+        $pred = $this->wpRegression($vid, $mode, $this->forecastTemp(strtotime('today +' . $offset . ' days')));
+        if ($pred === null) { return null; }
+        return $pred * $this->wpLevel($vid, $mode);
+    }
+
+    /**
+     * Reine Regressionsprognose (kWh/Tag, ohne Pegelfaktor) eines Geräts bei der Tagesmitteltemperatur $temp; null ohne Modell.
+     * Gemeinsam für die Prognose und für die Zerlegung des Wetteranteils im Journal.
+     */
+    private function wpRegression(int $vid, int $mode, float $temp)
+    {
         $model = $this->wpModel($vid, $mode);
         if ($model === null) { return null; }
-
-        $hBase    = $this->ReadPropertyFloat('LFC_HDD_Base');
-        $cBase    = $this->ReadPropertyFloat('LFC_CDD_Base');
-        $targetTs = strtotime('today +' . $offset . ' days');
-        $temp     = $this->forecastTemp($targetTs);
-        $hdd      = max(0.0, $hBase - $temp);
-        $cdd      = max(0.0, $temp - $cBase);
-        $row      = $this->wpFeatureRow($mode, $hdd, $cdd);
-
+        $hdd = max(0.0, $this->ReadPropertyFloat('LFC_HDD_Base') - $temp);
+        $cdd = max(0.0, $temp - $this->ReadPropertyFloat('LFC_CDD_Base'));
+        $row = $this->wpFeatureRow($mode, $hdd, $cdd);
         $pred = 0.0;
         foreach ($model['coef'] as $i => $b) { $pred += $b * $row[$i]; }
-        return max(0.0, $pred) * $this->wpLevel($vid, $mode);
+        return max(0.0, $pred);
     }
 
     /**
