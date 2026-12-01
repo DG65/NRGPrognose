@@ -203,6 +203,19 @@ Er läuft **nur auf Knopfdruck**; dabei gehen Standort, Neigung und Azimut an Op
 
 **Eingabegrenzen:** Eine Generatorzeile nimmt bis zu 20000 kWp und 100000 Module an.
 
+## Ausrichtung aus der Messung schätzen
+
+Stimmen Neigung und Azimut nicht (ein Programm zählt den Azimut anders, das Register nennt nur „Süd, 5 bis 20 Grad“, man kennt die Ausrichtung schlicht nicht), ist die Prognose falsch, im Winter bei flacher Sonne besonders. Der Knopf **„Ausrichtung aus Messung schätzen“** unter der Generatorliste sucht je **Leistungsvariable** die Neigung (0 bis 60°) und den Azimut (−120° bis +120°), mit denen das Wetter der **letzten 90 Tage** (Global-, Direkt- und Diffusstrahlung je Stunde von Open-Meteo) die gemessene **Stundenleistung** am besten erklärt.
+
+- **Unabhängig von kWp, Performance-Ratio und Korrektur:** Je Kandidat wird ein freier Maßstab angepasst, eine falsch eingetragene Leistung verfälscht die Ausrichtung also nicht.
+- **Ehrlich über die Unsicherheit:** Die Ausgabe nennt neben der besten Ausrichtung die Spanne, die praktisch gleich gut passt (höchstens 2 % über dem besten Fehler). Ist die Neigungsspanne weit (wenige oder dunkle Tage, Winter), ist eher der Azimut zu übernehmen als die Neigung.
+- **Gegenprobe:** Passt die eingetragene Ausrichtung nicht, rechnet der Knopf beide, die eingetragene und die beste, mit der Einstrahlung auf die geneigte Fläche, die die Prognose wirklich benutzt, und meldet nur dann „✅ Bestätigt“, wenn die beste die gemessenen Tage besser trifft.
+- **Nicht gewertet** werden Tage mit abgeregelter Erzeugung (Sondereffekt, EMS), Stunden an der Wechselrichtergrenze (mit eingetragener AC-Leistung der Anlage; ohne sie erkennt der Knopf ein Plateau der Messung) und Nächte.
+- **Gemeinsame Messung:** Teilen sich mehrere Zeilen eine Leistungsvariable, wertet der Knopf sie nur aus, wenn alle dieselbe Ausrichtung haben (dann als eine Zeile); bei verschiedener Ausrichtung lässt sich die Ausrichtung nicht je Zeile bestimmen.
+- Nötig sind mindestens 5 Tage mit zusammen mindestens 40 brauchbaren Stunden; höchstens vier Messungen je Aufruf.
+
+Der Knopf läuft **nur auf Knopfdruck**; an Open-Meteo gehen der Standort und, für die Gegenprobe, Neigung und Azimut. Er **ändert nichts und lernt nichts**: Das Ergebnis trägst du selbst in die Generatorliste ein. Die Einstrahlung wird mit einem einfachen Modell auf die Fläche gerechnet (Direktanteil, gleichmäßig verteilte Diffusstrahlung, Bodenreflexion 0,2); Verschattung, Verschmutzung und Schnee können das Ergebnis verschieben.
+
 ## Sprachen
 
 Das Modul ist zweisprachig (Deutsch/Englisch): Formular, Statusmeldungen, Hinweise und die Namen neu angelegter Variablen folgen der Symcon-Sprache. Die Quelltexte sind englisch, die deutsche Fassung steht in `locale.json`. Bereits vorhandene Variablen behalten ihren Namen.

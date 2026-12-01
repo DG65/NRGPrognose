@@ -598,6 +598,22 @@
                     ]
                 },
                 {
+                    "type": "Label",
+                    "name": "OrientInfo",
+                    "caption": "Orientation estimate: finds the tilt and azimuth with which the weather of the last 90 days best explains your measured power, per power variable (needs archived power variables; the kWp and the correction do not matter). Only when you press the button: the location is sent to Open-Meteo (open-meteo.com), for a check also tilt and azimuth. Nothing is changed or learned; enter the result in the generator list yourself. Save the generators with “Apply” first."
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "Button",
+                            "caption": "Estimate orientation from measurement",
+                            "width": "460px",
+                            "onClick": "echo PVF_EstimateOrientation($id);"
+                        }
+                    ]
+                },
+                {
                     "type": "RowLayout",
                     "items": [
                         {

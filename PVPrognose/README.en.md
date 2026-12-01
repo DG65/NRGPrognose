@@ -202,6 +202,19 @@ It runs **only when you press the button**; location, tilt and azimuth are sent 
 
 **Input limits:** a generator row accepts up to 20000 kWp and 100000 modules.
 
+## Estimate the orientation from the measurement
+
+If tilt and azimuth are wrong (another program counts the azimuth differently, the register only says “south, 5 to 20 degrees”, or you simply do not know the orientation), the forecast is wrong, especially in winter with a low sun. The button **“Estimate orientation from measurement”** under the generator list looks for each **power variable** for the tilt (0 to 60°) and the azimuth (−120° to +120°) with which the weather of the **last 90 days** (global, direct and diffuse irradiance per hour from Open-Meteo) best explains the measured **hourly power**.
+
+- **Independent of kWp, performance ratio and correction:** a free scale is fitted per candidate, so a wrongly entered power does not distort the orientation.
+- **Honest about the uncertainty:** besides the best orientation the output names the range that fits practically equally well (at most 2 % above the best error). If the tilt range is wide (few or dark days, winter), take over the azimuth rather than the tilt.
+- **Check:** if the entered orientation does not fit, the button calculates both, the entered and the best, with the irradiance on the tilted plane that the forecast really uses, and only reports “✅ Confirmed” if the best one matches the measured days better.
+- **Not counted:** days with curtailed generation (special effect, EMS), hours at the inverter limit (with the AC power of the plant entered; without it the button recognizes a plateau of the measurement) and nights.
+- **Shared measurement:** if several rows share one power variable, the button only evaluates them if all have the same orientation (then as one row); with different orientations the orientation cannot be determined per row.
+- At least 5 days with together at least 40 usable hours are needed; at most four measurements per call.
+
+The button runs **only when you press it**; the location and, for the check, tilt and azimuth are sent to Open-Meteo. It **changes nothing and learns nothing**: you enter the result in the generator list yourself. The irradiance is projected onto the plane with a simple model (direct part, evenly distributed diffuse irradiance, ground reflection 0.2); shading, soiling and snow can shift the result.
+
 ## Languages
 
 The module is bilingual (German/English): form, status messages, notices and the names of newly created

@@ -139,8 +139,9 @@ class PVPrognose extends IPSModule
     // „Was ist neu"-Banner — Vergleich läuft gegen den STRING NEWS_VERSION,
     // jede Erhöhung zeigt den Banner erneut, bis bestätigt. Nur bei
     // nutzerrelevanten Änderungsrunden hochziehen, nicht bei jedem Patch.
-    private const NEWS_VERSION = '0.31 (Build 190)';
+    private const NEWS_VERSION = '0.31 (Build 203)';
     private const NEWS_ITEMS = [
+        '🧭 New: orientation estimate. Under the generator list the button “Estimate orientation from measurement” finds the tilt and azimuth with which the weather of the last 90 days best explains your measured power, per power variable. The kWp and the correction do not matter for it, and the result is checked against the irradiance that the forecast really uses before it is called confirmed. Only on a button press, the location (and for the check tilt and azimuth) are sent to Open-Meteo; nothing is changed, you enter the result yourself.',
         '📈 New: back-test. Under the generator list the button “Back-test: model against measurement” recalculates the last 30 days with the historical weather of Open-Meteo and compares the result per power variable with your archived measurement: model and measured kWh, ratio, deviation in percent and, for deviations of 10 to 30 %, a value for the column “Correction”. Days with curtailed generation and days at the inverter limit are left out. Only on a button press (location, tilt and azimuth go to Open-Meteo); nothing is changed or learned.',
         '🔎 New: register lookup in the setup assistant. A new optional page “Register” looks up your plant in a public register and prefills number and power of the modules, direction, tilt and inverter power. Germany: Marktstammdatenregister of the Bundesnetzagentur (postcode and power; direction and tilt are classes, please check them); Switzerland: register of the Federal Office of Energy (the location of the first page and the power; tilt and direction per roof area). It also finds storages of the same operator in Germany. The data you take over are kept for other modules: the new function PVF_GetRegisterInfo gives them commissioning date, power, number of modules, direction, tilt and storages (kWh, kW). Only on “Next” with filled fields; leave the fields empty to skip. The registers are not official interfaces for this purpose and may be unavailable; the assistant works without them.',
         '📏 Large plants: a generator row now accepts up to 20000 kWp and 100000 modules (before 1000 kWp and 10000 modules). The limit was only an input check against typing errors.',
@@ -2183,6 +2184,295 @@ class PVPrognose extends IPSModule
         }
         $lines[] = $this->t('Source: PVGIS, European Commission (JRC). Location, power, tilt and azimuth of the generators were sent for this comparison.');
         return implode("\n", $lines);
+    }
+
+    // ----------------------------------------------------------------
+    //  Ausrichtung aus der Messung schätzen (Build 203)
+    // ----------------------------------------------------------------
+
+    /**
+     * „Ausrichtung aus der Messung schätzen“, nur auf Knopfdruck: sucht je Leistungsvariable die Neigung und den Azimut, mit denen
+     * das Wetter der letzten 90 Tage (Open-Meteo: Global-, Direktnormal- und Diffusstrahlung je Stunde) die gemessene Leistung am
+     * besten erklärt. Der Vergleich ist unabhängig von kWp, Performance-Ratio und Kalibrierfaktor (je Kandidat wird ein freier Maßstab
+     * angepasst), damit eine falsch eingetragene Leistung die Ausrichtung nicht verfälscht. Das Ergebnis wird mit der echten Open-
+     * Meteo-Einstrahlung auf die geneigte Fläche (die der Prognose zugrunde liegt) gegengeprüft; nur dann gilt es als bestätigt.
+     * Reine Auskunft: ändert weder Eigenschaften noch Prognose, lernt nichts. Aufruf aus dem Formular: echo PVF_EstimateOrientation($id);
+     * Azimut wie im Modul: 0° = Süd, −90° = Ost, +90° = West.
+     */
+    public function EstimateOrientation(): string
+    {
+        $days = 90;
+        $maxGroups = 4;
+        $gens = array_values(array_filter($this->pvGenerators(), function ($g) { return $g['kwp'] > 0.0; }));
+        if (count($gens) === 0) {
+            return $this->t('ℹ️ No generator with kWp is entered (or not saved yet). Enter the generators, press “Apply” and try again.');
+        }
+        $groups = [];
+        foreach ($gens as $g) {
+            $vid = (int)$g['powervar'];
+            if ($vid > 0 && IPS_VariableExists($vid)) { $groups[$vid][] = $g; }
+        }
+        if (count($groups) === 0) {
+            return $this->t('ℹ️ No measured power (power variable per generator, archived) is entered, so there is nothing to compare with. Enter it in the column “Power (W, archived)”, press “Apply” and try again.');
+        }
+        $lat = $this->ReadPropertyFloat('PVF_Latitude');
+        $lon = $this->ReadPropertyFloat('PVF_Longitude');
+        $lines = [];
+        if (abs($lat - 49.0) < 0.0005 && abs($lon - 9.0) < 0.0005) {
+            $lines[] = $this->t('⚠️ Latitude and longitude are still the placeholder 49.0 / 9.0: the weather is looked up for the wrong place. Please enter the location of the plant first.');
+        }
+        $comp = $this->fetchIrradianceComponents($days);
+        if ($comp === null) {
+            return $this->t('⚠️ Open-Meteo did not answer (no connection or the service is busy). Try again later.');
+        }
+        // Sonnenstand je Stunde (Mitte des Mittelungsintervalls); Nacht und sehr tiefe Sonne bleiben draußen
+        $sun = [];
+        foreach ($comp as $c) {
+            $p = $this->sunPosition($c['ts'] - 1800, $lat, $lon);
+            if ($p['cz'] < 0.05 || $c['ghi'] < 20.0) { continue; }
+            $sun[$c['date'] . '|' . $c['hour']] = $c + $p;
+        }
+        $events = $this->calibrationEvents($days);
+        $done = 0;
+        foreach ($groups as $vid => $list) {
+            if ($done >= $maxGroups) {
+                $lines[] = $this->t('ℹ️ Only the first %d measurements were examined.', $maxGroups);
+                break;
+            }
+            $done++;
+            $names = implode(' + ', array_map(function ($g) { return $g['name'] !== '' ? $g['name'] : ('#' . $g['powervar']); }, $list));
+            $g = $list[0];
+            if (count($list) > 1) {
+                // Mehrere Zeilen teilen eine Messung: nur sinnvoll, wenn sie dieselbe Ausrichtung haben (dann eine Zeile mit der Summe)
+                $same = true; $kwp = 0.0;
+                foreach ($list as $x) {
+                    if (abs((float)$x['tilt'] - (float)$g['tilt']) > 0.5 || abs((float)$x['az'] - (float)$g['az']) > 0.5) { $same = false; }
+                    $kwp += (float)$x['kwp'];
+                }
+                if (!$same) {
+                    $lines[] = $this->t('• %s: this measurement is shared by rows with different orientations, so the orientation cannot be determined per row. Enter the rows that share one measurement as ONE row to test it.', $names);
+                    continue;
+                }
+                $g['kwp'] = $kwp;
+            }
+            foreach ($this->estimateGroup($names, $g, $list, $vid, $sun, $events, $days) as $l) { $lines[] = $l; }
+        }
+        array_unshift($lines, $this->t('🔎 Orientation estimate from the measurement (last %d days, historical weather of Open-Meteo; nothing is changed):', $days));
+        $lines[] = $this->t('The estimate uses the same weather data as the forecast. Shading, soiling, snow and curtailed days can shift it; a short or dark period (winter) determines the tilt only roughly. Azimuth: 0° = south, −90° = east, +90° = west. Only the location (and, for the check, tilt and azimuth) were sent to Open-Meteo.');
+        return implode("\n", $lines);
+    }
+
+    /** Eine Messung (Leistungsvariable) auswerten: Zeilen für die Ausgabe von EstimateOrientation(). */
+    private function estimateGroup(string $names, array $g, array $rows, int $vid, array $sun, array $events, int $days): array
+    {
+        $from = strtotime('today -' . $days . ' days');
+        $to   = strtotime('today') - 1;
+        $meas = $this->measuredHourly($vid, $from, $to);
+        if ($meas === null || count($meas) === 0) {
+            return [$this->t('• %s: no measured values in the archive. Is the power variable archived and does it have values?', $names)];
+        }
+        $share = 0.0;
+        foreach ($rows as $r) { $share += $this->generatorAcShareW($r); }
+        $peak = max($meas);
+        $plateau = 0;
+        if ($share <= 0.0 && $peak > 0.0) {
+            foreach ($meas as $m) { if ($m >= 0.98 * $peak) { $plateau++; } }
+        }
+        $dayEvent = [];
+        $pts = []; $dayHours = [];
+        foreach ($sun as $key => $s) {
+            if (!isset($meas[$key])) { continue; }
+            $m = (float)$meas[$key];
+            $date = $s['date'];
+            if (!isset($dayEvent[$date])) {
+                $ds = strtotime($date);
+                $dayEvent[$date] = $this->dayHasSpecialEvent($events, $ds, $this->dayEndExclusive($ds) - 1, 'pv');
+            }
+            if ($dayEvent[$date]) { continue; }                                 // abgeregelte Erzeugung
+            if ($share > 0.0 && $m >= 0.97 * $share) { continue; }              // an der Wechselrichtergrenze
+            if ($share <= 0.0 && $plateau >= 6 && $m >= 0.98 * $peak) { continue; } // Plateau ohne bekannte Grenze: wahrscheinlich begrenzt
+            $pts[] = ['m' => $m, 'date' => $date, 'hour' => $s['hour'], 'cz' => $s['cz'], 'sz' => $s['sz'], 'az' => $s['az'], 'dni' => $s['dni'], 'dhi' => $s['dhi'], 'ghi' => $s['ghi']];
+            $dayHours[$date] = ($dayHours[$date] ?? 0) + 1;
+        }
+        $nDays = count(array_filter($dayHours, function ($c) { return $c >= 3; }));
+        if ($nDays < 5 || count($pts) < 40) {
+            return [$this->t('• %s: only %d days with %d usable hours in the archive, too few (at least 5 days and 40 hours are needed). Is the power variable archived and does it have values?', $names, $nDays, count($pts))];
+        }
+
+        $m2 = 0.0; $sumM = 0.0;
+        foreach ($pts as $p) { $m2 += $p['m'] * $p['m']; $sumM += $p['m']; }
+        $n = count($pts);
+        $meanM = $sumM / $n;
+        // Gitter: Azimut −120° … +120° in 5°, Neigung 0° … 60° in 2,5° (Süden = 0°); Kandidat mit dem größten Treffer = kleinster Fehler
+        $grid = [];
+        $bestScore = -1.0; $bestT = 0.0; $bestA = 0.0;
+        for ($ad = -120; $ad <= 120; $ad += 5) {
+            for ($td = 0.0; $td <= 60.0; $td += 2.5) {
+                $score = $this->orientationScore($pts, $td, (float)$ad);
+                $grid[] = [$td, (float)$ad, $score];
+                if ($score > $bestScore) { $bestScore = $score; $bestT = $td; $bestA = (float)$ad; }
+            }
+        }
+        $enT = max(0.0, min(90.0, (float)$g['tilt']));
+        $enA = (float)$g['az'];
+        $enScore = $this->orientationScore($pts, $enT, $enA);
+        $sseBest = max(1e-9, $m2 - $bestScore);
+        $sseEn   = max(1e-9, $m2 - $enScore);
+        $relBest = sqrt($sseBest / $n) / max(1e-9, $meanM) * 100.0;
+        $relEn   = sqrt($sseEn / $n) / max(1e-9, $meanM) * 100.0;
+        // Was passt praktisch gleich gut (höchstens 2 % mehr quadratischer Fehler als das Beste)?
+        $tMin = 90.0; $tMax = 0.0; $aMin = 180.0; $aMax = -180.0;
+        foreach ($grid as $c) {
+            if ($m2 - $c[2] <= 1.02 * $sseBest) {
+                $tMin = min($tMin, $c[0]); $tMax = max($tMax, $c[0]); $aMin = min($aMin, $c[1]); $aMax = max($aMax, $c[1]);
+            }
+        }
+        $out = [];
+        $out[] = $this->t('• %s: %d days with %d hours compared. Entered: tilt %d°, azimuth %+d°. Best fit to the measurement: tilt %d°, azimuth %+d°.',
+            $names, $nDays, $n, (int)round($enT), (int)round($enA), (int)round($bestT), (int)round($bestA));
+        $out[] = '   ' . $this->t('Fits practically equally well (within 2 %% of the best error): tilt %d° to %d°, azimuth %+d° to %+d°.', (int)round($tMin), (int)round($tMax), (int)round($aMin), (int)round($aMax));
+        $enOk = ($sseEn <= 1.02 * $sseBest);
+        if ($enOk) {
+            $out[] = '   ' . $this->t('✅ The entered orientation fits the measurement (error %s %% of the mean hourly power, best possible %s %%). No change needed.', $this->shortNumber(round($relEn, 1)), $this->shortNumber(round($relBest, 1)));
+        } else {
+            $out[] = '   ' . $this->t('ℹ️ The best fit explains the measurement better: error %s %% instead of %s %% of the mean hourly power.', $this->shortNumber(round($relBest, 1)), $this->shortNumber(round($relEn, 1)));
+            // Gegenprobe mit der Einstrahlung auf die geneigte Fläche, die die Prognose wirklich benutzt
+            $pastEn   = $this->fetchOpenMeteoPast(['tilt' => $enT, 'az' => $enA, 'kwp' => 1.0], $days);
+            $pastBest = $this->fetchOpenMeteoPast(['tilt' => $bestT, 'az' => $bestA, 'kwp' => 1.0], $days);
+            $fEn = ($pastEn !== null) ? $this->gtiFit($pts, $pastEn) : null;
+            $fBest = ($pastBest !== null) ? $this->gtiFit($pts, $pastBest) : null;
+            if ($fEn === null || $fBest === null) {
+                $out[] = '   ' . $this->t('ℹ️ The check with the irradiance of Open-Meteo was not possible (no answer or too few matching hours).');
+            } else {
+                $out[] = '   ' . $this->t('Check with the irradiance of Open-Meteo that the forecast uses: error of the daily amounts %s %% with the entered orientation, %s %% with the best fit.', $this->shortNumber(round($fEn['daily'], 1)), $this->shortNumber(round($fBest['daily'], 1)));
+                if ($fBest['daily'] < $fEn['daily'] && $fBest['sse'] < $fEn['sse']) {
+                    $out[] = '   ' . $this->t('✅ Confirmed: with the best fit the forecast would match the measured days better. If you agree, enter this tilt and azimuth in the generator list.');
+                } else {
+                    $out[] = '   ' . $this->t('⚠️ Not confirmed by the check; leave the entered values.');
+                }
+            }
+        }
+        if ($tMax - $tMin > 15.0) {
+            $out[] = '   ' . $this->t('ℹ️ The tilt is determined only roughly (wide range, probably few or dark days): take over the azimuth rather than the tilt, or repeat the estimate later in the year.');
+        }
+        return $out;
+    }
+
+    /**
+     * Güte einer Ausrichtung gegen gemessene Stundenwerte: Σ(Messung·Modell)² / Σ Modell² (= Σ Messung² − kleinster quadratischer Fehler bei
+     * frei angepasstem positivem Maßstab). Modell: Direktstrahlung auf die Fläche + isotropes Diffus + Bodenreflexion 0,2. Größer = besser.
+     * $tiltDeg ≥ 0, $azDeg: 0° = Süd, + = West.
+     */
+    private function orientationScore(array $pts, float $tiltDeg, float $azDeg): float
+    {
+        $b = deg2rad($tiltDeg); $g = deg2rad($azDeg);
+        $cb = cos($b); $sb = sin($b);
+        $diffF = (1.0 + $cb) / 2.0; $refF = 0.2 * (1.0 - $cb) / 2.0;
+        $spm = 0.0; $spp = 0.0;
+        foreach ($pts as $p) {
+            $cosT = $p['cz'] * $cb + $p['sz'] * $sb * cos($p['az'] - $g);
+            $poa = $p['dni'] * ($cosT > 0.0 ? $cosT : 0.0) + $p['dhi'] * $diffF + $p['ghi'] * $refF;
+            $spm += $poa * $p['m'];
+            $spp += $poa * $poa;
+        }
+        return ($spm > 0.0 && $spp > 0.0) ? $spm * $spm / $spp : 0.0;
+    }
+
+    /**
+     * Gegenprobe mit der Open-Meteo-Einstrahlung auf die geneigte Fläche ($past: Datum => 24 Stundenwerte, wie fetchOpenMeteoPast):
+     * freier Maßstab, danach quadratischer Stundenfehler und mittlerer Fehler der Tagesmengen in % (Tage mit mindestens 3 Stunden).
+     * null, wenn weniger als 40 Stunden zusammenpassen.
+     */
+    private function gtiFit(array $pts, array $past): ?array
+    {
+        $rows = [];
+        foreach ($pts as $p) {
+            if (!isset($past[$p['date']][$p['hour']])) { continue; }
+            $rows[] = [$p['date'], (float)$past[$p['date']][$p['hour']], $p['m']];
+        }
+        if (count($rows) < 40) { return null; }
+        $spm = 0.0; $spp = 0.0; $m2 = 0.0;
+        foreach ($rows as $r) { $spm += $r[1] * $r[2]; $spp += $r[1] * $r[1]; $m2 += $r[2] * $r[2]; }
+        if ($spp <= 0.0 || $spm <= 0.0) { return null; }
+        $k = $spm / $spp;
+        $day = [];
+        foreach ($rows as $r) {
+            if (!isset($day[$r[0]])) { $day[$r[0]] = ['p' => 0.0, 'm' => 0.0, 'n' => 0]; }
+            $day[$r[0]]['p'] += $k * $r[1]; $day[$r[0]]['m'] += $r[2]; $day[$r[0]]['n']++;
+        }
+        $errs = [];
+        foreach ($day as $d) { if ($d['n'] >= 3 && $d['m'] > 0.0) { $errs[] = abs($d['p'] - $d['m']) / $d['m'] * 100.0; } }
+        if (count($errs) === 0) { return null; }
+        return ['sse' => $m2 - $spm * $spm / $spp, 'daily' => array_sum($errs) / count($errs)];
+    }
+
+    /**
+     * Stündlich gemessene Leistung (W, im Erzeugungs-Vorzeichen) einer Variablen über [$from, $to] aus dem Archiv:
+     * 'Y-m-d|Stunde' (Stundenbeginn, Wanduhr, wie omSlot()) => W. null ohne Archiv, nicht archivierte Variable oder ohne Werte.
+     */
+    private function measuredHourly(int $varID, int $from, int $to): ?array
+    {
+        if ($varID <= 0 || !IPS_VariableExists($varID)) { return null; }
+        $aid = $this->archiveID();
+        if (!$this->isLogged($aid, $varID)) { return null; }
+        $rows = $this->aggregatedValuesQuiet($aid, $varID, 0, $from, $this->clampEnd($to));
+        if (!is_array($rows) || count($rows) === 0) { return null; }
+        $f = $this->varPowerFactor($varID);
+        $inv = $this->powerVarInverted($varID);
+        $out = [];
+        foreach ($rows as $r) {
+            $out[date('Y-m-d', (int)$r['TimeStamp']) . '|' . (int)date('G', (int)$r['TimeStamp'])] = $this->signedWatts((float)$r['Avg'] * $f, $inv);
+        }
+        return $out;
+    }
+
+    /**
+     * Stündliche Strahlungsanteile für die Schätzung (Open-Meteo, nur abgeschlossene Tage): Liste aus
+     * ['ts' => Ende des Mittelungsintervalls (Unix), 'date', 'hour' (Stundenbeginn, Wanduhr), 'ghi', 'dni', 'dhi'] in W/m².
+     * protected = Testnaht des Prüfstands. null ohne Antwort.
+     */
+    protected function fetchIrradianceComponents(int $pastDays)
+    {
+        $lat = $this->ReadPropertyFloat('PVF_Latitude');
+        $lon = $this->ReadPropertyFloat('PVF_Longitude');
+        $url = sprintf(
+            'https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s'
+            . '&hourly=shortwave_radiation,direct_normal_irradiance,diffuse_radiation'
+            . '&forecast_days=0&past_days=%d&timezone=auto&timeformat=unixtime',
+            rawurlencode((string)$lat), rawurlencode((string)$lon), $pastDays
+        );
+        $j = $this->httpGetJson($url);
+        if ($j === null || !isset($j['hourly']['time'])) { return null; }
+        $time = $j['hourly']['time'];
+        $ghi = $j['hourly']['shortwave_radiation'] ?? [];
+        $dni = $j['hourly']['direct_normal_irradiance'] ?? [];
+        $dhi = $j['hourly']['diffuse_radiation'] ?? [];
+        $today = date('Y-m-d');
+        $out = [];
+        foreach ($time as $i => $ts) {
+            if (!isset($ghi[$i], $dni[$i], $dhi[$i])) { continue; }
+            list($date, $hour) = $this->omSlot((int)$ts);
+            if ($date >= $today) { continue; }
+            $out[] = ['ts' => (int)$ts, 'date' => $date, 'hour' => $hour, 'ghi' => (float)$ghi[$i], 'dni' => (float)$dni[$i], 'dhi' => (float)$dhi[$i]];
+        }
+        return $out;
+    }
+
+    /**
+     * Sonnenstand zu einer Unix-Zeit (Näherung der Zeitgleichung und Deklination, auf etwa 1° genau): cos/sin des Zenitwinkels und
+     * der Azimut der Sonne in Bogenmaß, 0 = Süd, positiv nach West (wie der Flächenazimut im Modul).
+     */
+    private function sunPosition(int $ts, float $latDeg, float $lonDeg): array
+    {
+        $n = (int)gmdate('z', $ts) + 1;
+        $bb = deg2rad(360.0 / 364.0 * ($n - 81));
+        $eot = 9.87 * sin(2.0 * $bb) - 7.53 * cos($bb) - 1.5 * sin($bb);                    // Minuten
+        $decl = deg2rad(23.45 * sin(deg2rad(360.0 / 365.0 * (284 + $n))));
+        $utcH = (int)gmdate('G', $ts) + (int)gmdate('i', $ts) / 60.0 + (int)gmdate('s', $ts) / 3600.0;
+        $w = deg2rad(15.0 * ($utcH + $lonDeg / 15.0 + $eot / 60.0 - 12.0));                  // Stundenwinkel
+        $phi = deg2rad($latDeg);
+        $cz = max(-1.0, min(1.0, sin($phi) * sin($decl) + cos($phi) * cos($decl) * cos($w)));
+        return ['cz' => $cz, 'sz' => sqrt(1.0 - $cz * $cz), 'az' => atan2(sin($w), cos($w) * sin($phi) - tan($decl) * cos($phi))];
     }
 
     /** Zahl ohne überflüssige Nullen (z. B. 9.18, 3.5, 10). */
