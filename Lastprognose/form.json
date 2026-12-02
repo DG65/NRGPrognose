@@ -16,7 +16,7 @@
                 },
                 {
                     "type": "Label",
-                    "caption": "House consumption: an archived POWER variable (not a kWh counter). If the field stays empty, a unique MeterHub meter with the function “house consumption” is taken over automatically. The W/kW unit is detected automatically (profile suffix, otherwise order of magnitude) — for variables without a profile, set it manually if needed."
+                    "caption": "House consumption: an archived POWER variable (W or kW) or an ENERGY COUNTER (Wh or kWh) that the archive stores with the aggregation type “Counter”. If the field stays empty, a unique MeterHub meter with the function “house consumption” is taken over automatically. The unit is detected automatically (profile suffix, otherwise order of magnitude) — for variables without a profile, set it manually if needed."
                 },
                 {
                     "type": "Label",
@@ -122,13 +122,13 @@
                         {
                             "type": "SelectVariable",
                             "name": "VAR_Consumption",
-                            "caption": "House consumption (power)",
+                            "caption": "House consumption (power/counter)",
                             "onChange": "LFC_PreviewSelection($id, 'VAR_Consumption', $VAR_Consumption);"
                         },
                         {
                             "type": "Label",
                             "name": "VAR_ConsumptionHint",
-                            "caption": "House consumption — POWER (must be archived)"
+                            "caption": "House consumption — power or energy counter (must be archived)"
                         }
                     ]
                 },
@@ -146,7 +146,7 @@
                         {
                             "type": "Select",
                             "name": "LFC_PowerUnit",
-                            "caption": "Unit of the power variables",
+                            "caption": "Unit: W/kW (counter: Wh/kWh)",
                             "options": [
                                 {
                                     "caption": "Detect automatically (profile/order of magnitude, per variable)",
@@ -166,7 +166,7 @@
                         {
                             "type": "Label",
                             "name": "LFC_PowerUnitHint",
-                            "caption": "Unit of the power variables (house consumption, deduction list, devices)"
+                            "caption": "Unit of the variables (house consumption, deduction list, devices): W/kW for power, Wh/kWh for energy counters"
                         }
                     ]
                 },
@@ -236,7 +236,7 @@
                 {
                     "type": "Label",
                     "name": "ExcludeVarsHint",
-                    "caption": "Wallbox, battery charging … (power, unit as under “Data sources”) are subtracted slot by slot. IMPORTANT: these variables must be archived — otherwise they cannot be subtracted (a note appears in the status). Only positive values are subtracted; negative values count as 0. Do not enter heat pump or air conditioning here (see “Temperature-dependent devices”)."
+                    "caption": "Wallbox, battery charging … (power or energy counter, unit as under “Data sources”) are subtracted slot by slot. IMPORTANT: these variables must be archived — otherwise they cannot be subtracted (a note appears in the status). Only positive values are subtracted; negative values count as 0. Do not enter heat pump or air conditioning here (see “Temperature-dependent devices”)."
                 },
                 {
                     "type": "CheckBox",
@@ -600,7 +600,7 @@
             "items": [
                 {
                     "type": "Label",
-                    "caption": "Daily forecast per device through temperature regression. Heating: kWh = a + b·heating degree. Cooling: kWh = a + c·cooling degree. Both (air-to-air heat pump/air conditioning): V curve a + b·heating degree + c·cooling degree. Needs the power of the device (W or kW, NOT a meter reading in kWh) + outdoor temperature in the archive. If a variable delivers obviously nonsensical values (more than three times the largest daily consumption of the house), the forecast leaves the device out and reports it in the status. With the switch below, the device share enters the forecast: total consumption = base load (learned without the devices) + devices (daily kWh from the regression, daily profile from the days with a similar temperature, uncertainty band from the spread of the regression). For this, the devices are subtracted automatically when learning the base load, even if they are not in the deduction list. The outdoor temperature comes from the one field “Outdoor temperature (°C, archived)” under the data sources; it applies to all devices, there is no sensor per device."
+                    "caption": "Daily forecast per device through temperature regression. Heating: kWh = a + b·heating degree. Cooling: kWh = a + c·cooling degree. Both (air-to-air heat pump/air conditioning): V curve a + b·heating degree + c·cooling degree. Needs the power of the device (W or kW) or its energy counter (Wh or kWh, archived with the aggregation type “Counter”) + outdoor temperature in the archive. If a variable delivers obviously nonsensical values (more than three times the largest daily consumption of the house), the forecast leaves the device out and reports it in the status. With the switch below, the device share enters the forecast: total consumption = base load (learned without the devices) + devices (daily kWh from the regression, daily profile from the days with a similar temperature, uncertainty band from the spread of the regression). For this, the devices are subtracted automatically when learning the base load, even if they are not in the deduction list. The outdoor temperature comes from the one field “Outdoor temperature (°C, archived)” under the data sources; it applies to all devices, there is no sensor per device."
                 },
                 {
                     "type": "List",

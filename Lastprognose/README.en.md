@@ -27,15 +27,15 @@ holiday), the **day length**, the **heating degree** (from the outdoor temperatu
 ## Requirements
 
 - Symcon **9.0** or later
-- An **archived power variable** of the house consumption (watts or kilowatts – detected automatically).
-  Not a kWh counter.
+- An **archived power variable** of the house consumption (watts or kilowatts – detected automatically)
+  **or an energy counter** (Wh or kWh) that the archive stores with the aggregation type **“Counter”** (since build 205).
 - Optional, but recommended: outdoor temperature (archived) and a presence signal.
 
 ## Setup
 
 | Area | Meaning |
 |---|---|
-| **House consumption** | Required: archived power variable. W/kW unit automatically or manually. If the field stays empty and there is exactly **one MeterHub meter with the function “house consumption”** (power in W, archived, current), its power is taken over automatically — the form shows the meter, the variable and the contract (“🔗 taken over automatically”). Several such meters are not guessed (⚠️, choose the variable yourself); a meter whose values do not look like a positive house load (sign unclear) is not taken automatically; your own variable always takes precedence. Other sources (derived EMS value, the inverter's “total load”) are deliberately not taken automatically. |
+| **House consumption** | Required: archived power variable or energy counter. W/kW unit (counter: Wh/kWh) automatically or manually. If the field stays empty and there is exactly **one MeterHub meter with the function “house consumption”** (power in W, archived, current), its power is taken over automatically — the form shows the meter, the variable and the contract (“🔗 taken over automatically”). Several such meters are not guessed (⚠️, choose the variable yourself); a meter whose values do not look like a positive house load (sign unclear) is not taken automatically; your own variable always takes precedence. Other sources (derived EMS value, the inverter's “total load”) are deliberately not taken automatically. |
 | **Deduction list** (own section “Loads to subtract”) | Controllable loads (wallbox, battery charging) that are **subtracted from the house consumption** – this way the module learns the plannable **base load**. Price-controlled charging is planned by the EMS itself. **These variables must be archived**, otherwise they cannot be subtracted (the status reports variables that are not archived). **Heat pump and air conditioning do not belong here** but under “Temperature-dependent devices”: they are subtracted from the base load automatically there, a second entry would subtract them twice. |
 | **Subtract wallboxes automatically** *(optional, off by default)* | Detects wallboxes of the NRG-Stack hubs (ChargerHub/OCPPHub) through their interface and subtracts their **archived** charging power in addition to the deduction list. Each wallbox only once (matched by serial number, even if it can be reached through both hubs). Only switch it on if the house consumption variable **includes** the charging power; remove wallboxes entered by hand from the list then, otherwise they are subtracted twice. The status line names detected and ignored wallboxes. |
 | **Heat pump / air conditioning** | Optional, per device through temperature regression: heating, cooling or both (V curve, e.g. air-to-air heat pump). From build 152 the device share enters the forecast (total = base load + devices; switch “include in the forecast”, on by default): daily kWh from the regression, daily profile from the 7 days with the most similar temperature, uncertainty band from the spread of the regression. The devices are subtracted automatically when learning the base load. The temperature forecast comes from OpenWeatherData or, if there is none, from PVPrognose (Open-Meteo). From build 168 the devices' daily kWh also follow the last days (level adjustment, switch “Adjust the level of the devices to the last days”, on by default): median of actual/regression over the last 3 days, limited to ×0.7 … ×1.6, the same factor for all forecast days; the status line shows it. |
@@ -43,6 +43,15 @@ holiday), the **day length**, the **heating degree** (from the outdoor temperatu
 | **Temperature forecast** | Auto (OpenWeatherData instance), your own daily-mean variables, ident pattern or – without a source – the seasonal normal from the archive. With **several** OpenWeatherData instances, the relevant one can be chosen explicitly (empty = first one automatically). |
 | **Resolution** | 60 / 30 / 15 minutes. 60 min is robust; finer grids need correspondingly fine archiving. |
 | **Federal state** | For regional public holidays. |
+
+## Energy counters as a source (since build 205)
+
+House consumption, the deduction list and the temperature-dependent devices may be an **energy counter** (Wh/kWh) instead of a **power** (W/kW). Requirement: the variable is set to the **aggregation type “Counter”** in the archive. The archive then delivers the **consumption** per period (Symcon itself handles overflows and meter changes); the module turns it into the mean power per slot.
+
+- **Hourly grid (60 min):** from the hourly aggregate. **Quarter/half hour:** from the 5-minute level of the archive (there is no 15-minute level); if it is missing, the hourly aggregate is spread evenly over the slots of the hour.
+- **Unit:** from the profile suffix (Wh/kWh/MWh), otherwise from the order of magnitude of the largest daily consumption of the last 7 days, otherwise kWh; can be set under “Unit” (W means Wh for a counter, kW means kWh). The status line “Unit” names unit and source.
+- **Pitfall:** if a counter reading is archived as a normal value (aggregation type “Standard”), the reading would be read as power. The module recognizes an energy counter by the profile suffix (Wh/kWh/MWh) and **warns in the status line**, with the hint to set the aggregation type in the archive to “Counter”. This applies to new values; already archived periods need a re-aggregation in the Archive Control.
+- Power variables behave unchanged. The automatic detection of the house consumption through MeterHub still delivers only power.
 
 ## Status variables
 

@@ -94,6 +94,8 @@ class Lastprognose extends IPSModule
     private $wallboxCache = null;
     // Request-lokaler Cache der automatisch erkannten Einheiten je Variable
     private $unitCache = [];
+    // Als Zähler archivierte Variablen (Aggregationstyp „Zähler“), request-lokal: Variable => bool (Build 205).
+    private $counterCache = [];
     // Request-lokaler Cache des Archiv-Logging-Status je Variable
     private $loggedCache = [];
     // Major der EMS_GetSpecialEvents-Vertragsversion, gegen die wir die Felder
@@ -145,8 +147,9 @@ class Lastprognose extends IPSModule
     // Ausschluss (Punkt 3) war seit der Einführung fehlerhaft (schloss
     // ALLE Tage aus statt nur die betroffenen) und wurde erst mit dem
     // EMS-Events-Wrapper-Fix zuverlässig — Wortlaut entsprechend geschärft.
-    private const NEWS_VERSION = '0.31 (Build 204)';
+    private const NEWS_VERSION = '0.31 (Build 205)';
     private const NEWS_ITEMS = [
+        '📟 New: energy counters as a source. House consumption, the deduction list and the devices may now be an energy counter (Wh or kWh) instead of a power, if the archive stores the variable with the aggregation type “Counter”. The module detects the unit, uses the hourly values (5-minute values at a finer grid) and warns if an energy counter is archived as a normal value. Nothing changes for power variables.',
         '🔌 Form: the loads to subtract (wallbox, battery charging) now have their own section “Loads to subtract”, directly after the data sources. Until now they sat in the same section as the outdoor temperature and looked as if the temperature belonged to them. Nothing changes in how the fields work; saved values stay.',
         '📒 New: forecast journal and the panel “Forecast accuracy (journal)”. The module now keeps one entry per day for up to a year (forecast, what it knew at that moment, measured consumption) and evaluates it: bias and error over 7, 30 and 365 days, by outdoor temperature and by cause (weather, devices, base load). Other modules read it with LFC_GetAccuracy and LFC_GetJournal. The forecast itself does not change.',
         '🔌 Fixed: deduction list. Only positive values are subtracted from the house consumption now; a negative value (reversed sign, feed-in, noise around 0) used to ADD load and made the learned base load too high. Negative values count as 0.',
@@ -835,7 +838,15 @@ class Lastprognose extends IPSModule
     {
         $mode = $this->selectedInt('LFC_PowerUnit');
         if ($mode === 0 || $mode === 1) {
-            return $this->t('✏️ Unit: fixed to %s (own setting, overrides the automatic detection) – applies to house consumption, deduction list and devices.', $mode === 1 ? 'kW' : 'W');
+            $txt = $this->t('✏️ Unit: fixed to %s (own setting, overrides the automatic detection) – applies to house consumption, deduction list and devices.', $mode === 1 ? 'kW' : 'W');
+            $cnt = [];
+            foreach (array_merge([$this->consumptionVar($this->selectedInt('VAR_Consumption'))], $this->excludeVarIds(), array_column($this->wpDevices(), 'var')) as $vid) {
+                if ($vid > 0 && IPS_VariableExists($vid) && $this->isCounterVar($vid)) { $cnt[$vid] = $this->t('%s “%s” (#%d)', $this->t('Energy counter'), IPS_GetName($vid), $vid); }
+            }
+            if (count($cnt) > 0) {
+                $txt .= "\n" . $this->t('Energy counters are then read as %s: %s', $mode === 1 ? 'kWh' : 'Wh', implode(', ', $cnt));
+            }
+            return $txt;
         }
 
         $entries = [];
@@ -854,6 +865,19 @@ class Lastprognose extends IPSModule
             if (!IPS_VariableExists($vid)) {
                 $lines[] = $this->t('• %s: variable does not exist', $name);
                 $unsure = true;
+                continue;
+            }
+            if ($this->isCounterVar($vid)) {
+                $cu = $this->autoCounterUnit($vid);
+                $cunit = ($cu['factor'] == 1000.0) ? 'kWh' : (($cu['factor'] == 1000000.0) ? 'MWh' : 'Wh');
+                if ($cu['source'] === 'profile') {
+                    $lines[] = $this->t('• %s: energy counter in %s – from the profile suffix “%s”', $name, $cunit, $cu['detail']);
+                } elseif ($cu['source'] === 'magnitude') {
+                    $lines[] = $this->t('• %s: energy counter in %s – from the order of magnitude (largest daily consumption of the last 7 days %s)', $name, $cunit, $cu['detail']);
+                } else {
+                    $lines[] = $this->t('• %s: energy counter, kWh assumed – neither a profile suffix nor evaluable archive data; for a counter in Wh please set it manually above', $name);
+                    $unsure = true;
+                }
                 continue;
             }
             $u = $this->autoPowerUnit($vid);
@@ -2774,6 +2798,11 @@ class Lastprognose extends IPSModule
         $start = strtotime('today', $ts);
         $end   = $this->clampEnd($this->dayEndExclusive($start) - 1);
 
+        // Energiezähler (Wh/kWh, im Archiv als „Zähler“ aggregiert): das Archiv liefert je Zeitraum den Verbrauch, nicht den Stand
+        if ($this->isCounterVar($varID)) {
+            return $this->counterDayProfile((int)$aid, (int)$varID, (int)$start, (int)$end, $slots);
+        }
+
         if ($this->slotMinutes() === 60) {
             $profile = array_fill(0, $slots, null);
             $hits = array_fill(0, $slots, 0);
@@ -3129,6 +3158,18 @@ class Lastprognose extends IPSModule
             $vid = (int)($row['PowerVar'] ?? 0);
             $check($vid, $vid > 0 && IPS_VariableExists($vid) ? IPS_GetName($vid) : $this->t('Heat pump device'), 30 * 86400);
         }
+        // Ein Energiezähler, den das Archiv nicht als Zähler führt, würde als Leistung gelesen (Mittel der Stände, Unsinn): melden
+        $counterVars = [$this->consumptionVar(), $this->ReadPropertyInteger('VAR_WP_Power')];
+        foreach ((array)json_decode((string)$this->ReadPropertyString('ExcludeVars'), true) as $row) { $counterVars[] = (int)($row['VariableID'] ?? 0); }
+        foreach ((array)json_decode((string)$this->ReadPropertyString('WPDevices'), true) as $row) { $counterVars[] = (int)($row['PowerVar'] ?? 0); }
+        foreach (array_unique($counterVars) as $vid) {
+            try {   // eine Zusatzprüfung darf die Statuszeile nie verhindern
+                if ($vid > 0 && IPS_VariableExists($vid) && $this->looksLikeEnergyCounter($vid) && $this->isLogged($this->getArchiveID(), $vid) && !$this->isCounterVar($vid)) {
+                    $warnings[] = $this->t('“%s” looks like an energy counter (%s), but the archive does not store it as “Counter” — set the aggregation type of the variable to “Counter” in the archive, otherwise the readings are taken as power', IPS_GetName($vid), $this->varProfileSuffix($vid));
+                }
+            } catch (\Throwable $e) {
+            }
+        }
 
         return $warnings;
     }
@@ -3470,6 +3511,127 @@ class Lastprognose extends IPSModule
     }
 
     // ----------------------------------------------------------------
+    //  Energiezähler als Quelle (Build 205)
+    // ----------------------------------------------------------------
+    //
+    // Hausverbrauch, Abzugsliste und Geräte dürfen statt einer Leistung (W/kW) auch ein Energiezähler (Wh/kWh) sein, wenn die
+    // Variable im Archiv mit dem Aggregationstyp „Zähler“ geführt wird. Das Archiv liefert dann in `Avg` den Verbrauch je Zeitraum
+    // (Differenz, Überläufe und Zählerwechsel behandelt Symcon selbst) — nie roh Stand minus Stand bilden. Stundenraster: Stundenaggregat;
+    // Viertel-/Halbstunde: die 5-Minuten-Stufe (eine 15-Minuten-Stufe gibt es nicht), ohne sie das Stundenaggregat gleichmäßig verteilt.
+
+    /** Ist die Variable im Archiv als Zähler aggregiert (AC_GetAggregationType = 1)? Request-lokal gemerkt. */
+    private function isCounterVar(int $vid): bool
+    {
+        if (isset($this->counterCache[$vid])) { return $this->counterCache[$vid]; }
+        $c = false;
+        $aid = $this->getArchiveID();
+        if ($aid > 0 && $vid > 0 && function_exists('AC_GetAggregationType') && IPS_VariableExists($vid)) {
+            $c = ((int)@AC_GetAggregationType($aid, $vid) === 1);
+        }
+        return $this->counterCache[$vid] = $c;
+    }
+
+    /** Suffix des Variablenprofils (z. B. „kWh“, „W“), '' ohne Profil. */
+    private function varProfileSuffix(int $vid): string
+    {
+        $v = IPS_GetVariable($vid);
+        $prof = ($v['VariableCustomProfile'] !== '') ? $v['VariableCustomProfile'] : $v['VariableProfile'];
+        if ($prof !== '' && IPS_VariableProfileExists($prof)) { return trim((string)IPS_GetVariableProfile($prof)['Suffix']); }
+        return '';
+    }
+
+    /** Sieht die Variable nach einem Energiezähler aus (Profil-Suffix Wh/kWh/MWh), unabhängig davon, wie sie archiviert ist? */
+    private function looksLikeEnergyCounter(int $vid): bool
+    {
+        return in_array(strtolower($this->varProfileSuffix($vid)), ['wh', 'kwh', 'mwh'], true);
+    }
+
+    /**
+     * Einheit eines Zählers: Faktor nach Wh. Feste Wahl (LFC_PowerUnit 0 = W → Wh, 1 = kW → kWh), sonst automatisch: Profil-Suffix
+     * (Wh/kWh/MWh), sonst die Größenordnung des größten Tagesverbrauchs der letzten 7 Tage (unter 1000 nur als kWh plausibel), sonst kWh.
+     *
+     * @return array{factor:float, source:string, detail:string}
+     */
+    private function autoCounterUnit(int $vid): array
+    {
+        $raw = $this->varProfileSuffix($vid);
+        $suffix = strtolower($raw);
+        if ($suffix === 'kwh') { return ['factor' => 1000.0, 'source' => 'profile', 'detail' => $raw]; }
+        if ($suffix === 'wh')  { return ['factor' => 1.0, 'source' => 'profile', 'detail' => $raw]; }
+        if ($suffix === 'mwh') { return ['factor' => 1000000.0, 'source' => 'profile', 'detail' => $raw]; }
+        $aid = $this->getArchiveID();
+        if ($this->isLogged($aid, $vid)) {
+            $rows = $this->aggregatedQuiet((int)$aid, (int)$vid, 1 /* täglich */, (int)strtotime('-7 days'), (int)$this->clampEnd(time()));
+            if (is_array($rows) && count($rows) > 0) {
+                $max = 0.0;
+                foreach ($rows as $r) { $max = max($max, (float)$r['Avg']); }
+                if ($max > 0 && $max < 1000) { return ['factor' => 1000.0, 'source' => 'magnitude', 'detail' => (string)round($max, 1)]; }
+                if ($max >= 1000) { return ['factor' => 1.0, 'source' => 'magnitude', 'detail' => (string)round($max)]; }
+            }
+        }
+        return ['factor' => 1000.0, 'source' => 'default', 'detail' => ''];
+    }
+
+    /** Faktor eines Zählers nach Wh (feste Einheit oder automatisch), je Variable gemerkt. */
+    private function counterWhFactor(int $vid): float
+    {
+        $mode = $this->ReadPropertyInteger('LFC_PowerUnit');
+        if ($mode === 0) { return 1.0; }
+        if ($mode === 1) { return 1000.0; }
+        $key = 'c' . $vid;
+        if (isset($this->unitCache[$key])) { return $this->unitCache[$key]; }
+        $f = $this->autoCounterUnit($vid)['factor'];
+        $this->unitCache[$key] = $f;
+        $this->log(LFC_LOG_VERBOSE, $this->t('Unit of variable %d: %s (energy counter, automatic)', $vid, $f == 1000.0 ? 'kWh' : ($f == 1000000.0 ? 'MWh' : 'Wh')));
+        return $f;
+    }
+
+    /** Ø-Leistung (W) je Slot aus einem Energiezähler: Stunden- oder 5-Minuten-Aggregat, bei Viertel-/Halbstunde mit Rückfall auf Stunden. */
+    private function counterDayProfile(int $aid, int $varID, int $start, int $end, int $slots)
+    {
+        $f = $this->counterWhFactor($varID);
+        if ($this->slotMinutes() < 60) {
+            $p = $this->counterSlotProfile($aid, $varID, $start, $end, $slots, $f, 5);
+            if ($p !== null) { return $p; }
+        }
+        return $this->counterSlotProfile($aid, $varID, $start, $end, $slots, $f, 0);
+    }
+
+    /**
+     * Slot-Profil (W) aus Verbrauchszeilen einer Aggregationsstufe (0 = Stunde, 5 = 5 Minuten): Energie je Zeile (Wh) auf die Slots
+     * ihrer Wanduhrzeit verteilt, Ø-Leistung = Σ Wh · 3600 / Σ Sekunden. Die doppelte Stunde im Oktober fließt gemittelt in dieselben
+     * Slots, die fehlende im März bleibt leer (finishProfile füllt vorwärts). null bei zu wenig Daten.
+     */
+    private function counterSlotProfile(int $aid, int $varID, int $start, int $end, int $slots, float $f, int $level)
+    {
+        $rows = $this->aggregatedQuiet($aid, $varID, $level, $start, $end);
+        if (!is_array($rows) || count($rows) === 0) { return null; }
+        $slotSec = 86400 / $slots;
+        $defDur  = ($level === 5) ? 300 : 3600;
+        $sumWh = array_fill(0, $slots, 0.0);
+        $sumSec = array_fill(0, $slots, 0.0);
+        foreach ($rows as $r) {
+            $t = (int)$r['TimeStamp'];
+            $dur = (int)($r['Duration'] ?? $defDur);
+            if ($dur <= 0) { $dur = $defDur; }
+            $wall = (int)date('G', $t) * 3600 + (int)date('i', $t) * 60 + (int)date('s', $t);
+            $first = (int)floor($wall / $slotSec);
+            $last  = (int)floor(min($wall + $dur - 1, 86399) / $slotSec);
+            $n = max(1, $last - $first + 1);
+            $wh = (float)($r['Avg'] ?? 0) * $f;
+            for ($i = $first; $i <= $last && $i < $slots; $i++) {
+                $sumWh[$i]  += $wh / $n;
+                $sumSec[$i] += $dur / $n;
+            }
+        }
+        $profile = array_fill(0, $slots, null);
+        for ($i = 0; $i < $slots; $i++) {
+            if ($sumSec[$i] > 0) { $profile[$i] = $sumWh[$i] * 3600.0 / $sumSec[$i]; }
+        }
+        return $this->finishProfile($profile, $slots);
+    }
+
+    // ----------------------------------------------------------------
     //  Temperaturabhängige Geräte — separate Regression (optional)
     // ----------------------------------------------------------------
 
@@ -3624,9 +3786,15 @@ class Lastprognose extends IPSModule
         $start = strtotime('today -' . max(1, $this->ReadPropertyInteger('LFC_LookbackDays')) . ' days');
         $rows = $this->aggregatedQuiet((int)$aid, (int)$vid, 1 /* täglich */, (int)$start, (int)$this->clampEnd(time()));
         if (!is_array($rows) || count($rows) === 0) { return null; }
-        $f = $this->varPowerFactor($vid);
         $max = 0.0;
-        foreach ($rows as $r) { $max = max($max, (float)$r['Avg'] * $f * 24.0 / 1000.0); }
+        if ($this->isCounterVar($vid)) {
+            // Zähler: das Tagesaggregat ist schon der Verbrauch des Tages in Wh bzw. kWh
+            $wh = $this->counterWhFactor($vid);
+            foreach ($rows as $r) { $max = max($max, (float)$r['Avg'] * $wh / 1000.0); }
+        } else {
+            $f = $this->varPowerFactor($vid);
+            foreach ($rows as $r) { $max = max($max, (float)$r['Avg'] * $f * 24.0 / 1000.0); }
+        }
         if ($max <= 0) { return null; }
         $this->maxDayKwhCache = $max;
         return $max;

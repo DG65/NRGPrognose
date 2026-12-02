@@ -28,14 +28,14 @@ Die Ähnlichkeit eines Tages wird aus **Tagtyp** (Werktag/Sa/So+Feiertag), **Tag
 
 - IP-Symcon ab **9.0**
 - Eine **archivierte Leistungsvariable** des Hausverbrauchs (Watt oder Kilowatt – wird automatisch
-  erkannt). Kein kWh-Zähler.
+  erkannt) **oder ein Energiezähler** (Wh oder kWh), den das Archiv mit dem Aggregationstyp **„Zähler“** führt (seit Build 205).
 - Optional, aber empfohlen: Außentemperatur (archiviert) und ein Anwesenheitssignal.
 
 ## Einrichtung
 
 | Bereich | Bedeutung |
 |---|---|
-| **Hausverbrauch** | Pflicht: archivierte Leistungsvariable. Einheit W/kW automatisch oder manuell. Bleibt das Feld leer und gibt es genau **einen MeterHub-Zähler mit der Funktion „Hausverbrauch“** (Leistung in W, archiviert, aktuell), wird dessen Leistung automatisch übernommen — das Formular zeigt Zähler, Variable und Vertrag („🔗 automatisch übernommen“). Mehrere solche Zähler werden nicht geraten (⚠️, Variable selbst wählen); ein Zähler, dessen Werte nicht wie eine positive Hauslast aussehen (Vorzeichen unklar), wird nicht automatisch genommen; eine eigene Variable hat immer Vorrang. Andere Quellen (abgeleiteter EMS-Wert, „Last gesamt“ des Wechselrichters) werden bewusst nicht automatisch genommen. |
+| **Hausverbrauch** | Pflicht: archivierte Leistungsvariable oder Energiezähler. Einheit W/kW (Zähler: Wh/kWh) automatisch oder manuell. Bleibt das Feld leer und gibt es genau **einen MeterHub-Zähler mit der Funktion „Hausverbrauch“** (Leistung in W, archiviert, aktuell), wird dessen Leistung automatisch übernommen — das Formular zeigt Zähler, Variable und Vertrag („🔗 automatisch übernommen“). Mehrere solche Zähler werden nicht geraten (⚠️, Variable selbst wählen); ein Zähler, dessen Werte nicht wie eine positive Hauslast aussehen (Vorzeichen unklar), wird nicht automatisch genommen; eine eigene Variable hat immer Vorrang. Andere Quellen (abgeleiteter EMS-Wert, „Last gesamt“ des Wechselrichters) werden bewusst nicht automatisch genommen. |
 | **Abzugsliste** (eigener Abschnitt „Abzuziehende Verbraucher“) | Steuerbare Lasten (Wallbox, Batterie-Ladung), die **vom Hausverbrauch abgezogen** werden – so lernt das Modul die planbare **Grundlast**. Preisgesteuertes Laden plant das EMS selbst. **Diese Variablen müssen archiviert sein**, sonst können sie nicht abgezogen werden (der Status meldet nicht archivierte Variablen). **Wärmepumpe und Klimaanlage gehören nicht hierher**, sondern unter „Temperaturabhängige Geräte“; sie werden dort automatisch von der Grundlast abgezogen, ein Eintrag in beiden Listen würde sie doppelt abziehen. |
 | **Wallboxen automatisch abziehen** *(optional, Standard aus)* | Erkennt Wallboxen der NRG-Stack-Hubs (ChargerHub/OCPPHub) über deren Schnittstelle und zieht ihre **archivierte** Ladeleistung zusätzlich zur Abzugsliste ab. Jede Wallbox nur einmal (Abgleich über die Seriennummer, auch wenn sie über beide Hubs erreichbar ist). Nur einschalten, wenn die Hausverbrauch-Variable die Ladeleistung **enthält**; von Hand eingetragene Wallboxen dann aus der Liste entfernen, sonst wird doppelt abgezogen. Die Status-Zeile nennt erkannte und ignorierte Wallboxen. |
 | **Wärmepumpe / Klima** | Optional, je Gerät über Temperaturregression: Heizen, Kühlen oder beides (V-Kurve, z. B. Luft-Luft-WP). Ab Build 152 fließt der Geräteanteil in die Prognose ein (Gesamt = Grundlast + Geräte; Schalter „in die Prognose einrechnen“, Standard an): Tages-kWh aus der Regression, Tagesprofil aus den 7 Tagen mit der ähnlichsten Temperatur, Unsicherheitsband aus der Streuung der Regression. Die Geräte werden beim Lernen der Grundlast automatisch abgezogen. Die Temperaturvorhersage kommt von OpenWeatherData oder, wenn es die nicht gibt, von der PVPrognose (Open-Meteo). Ab Build 168 folgt die Tages-kWh der Geräte zusätzlich den letzten Tagen (Pegel-Nachführung, Schalter „Pegel der Geräte an die letzten Tage anpassen“, Standard an): Median von Ist/Regression der letzten 3 Tage, begrenzt auf ×0,7 … ×1,6, derselbe Faktor für alle Vorhersagetage; die Statuszeile nennt ihn. |
@@ -43,6 +43,15 @@ Die Ähnlichkeit eines Tages wird aus **Tagtyp** (Werktag/Sa/So+Feiertag), **Tag
 | **Temperaturvorhersage** | Auto (OpenWeatherData-Instanz), eigene Tagesmittel-Variablen, Ident-Muster oder – ohne Quelle – saisonales Normal aus dem Archiv. Bei **mehreren** OpenWeatherData-Instanzen lässt sich die relevante explizit wählen (leer = erste automatisch). |
 | **Auflösung** | 60 / 30 / 15 Minuten. 60 min ist robust; feinere Raster brauchen entsprechend feine Archivierung. |
 | **Bundesland** | Für regionale Feiertage. |
+
+## Energiezähler als Quelle (seit Build 205)
+
+Hausverbrauch, Abzugsliste und temperaturabhängige Geräte dürfen statt einer **Leistung** (W/kW) auch ein **Energiezähler** (Wh/kWh) sein. Voraussetzung: Die Variable ist im Archiv mit dem **Aggregationstyp „Zähler“** eingestellt. Dann liefert das Archiv je Zeitraum den **Verbrauch** (Überläufe und Zählerwechsel behandelt Symcon selbst); das Modul rechnet daraus die Ø-Leistung je Slot.
+
+- **Stundenraster (60 min):** aus dem Stundenaggregat. **Viertel-/Halbstunde:** aus der 5-Minuten-Stufe des Archivs (eine 15-Minuten-Stufe gibt es nicht); fehlt sie, wird das Stundenaggregat gleichmäßig auf die Slots der Stunde verteilt.
+- **Einheit:** aus dem Profil-Suffix (Wh/kWh/MWh), sonst aus der Größenordnung des größten Tagesverbrauchs der letzten 7 Tage, sonst kWh; fest wählbar über „Einheit“ (W bedeutet bei einem Zähler Wh, kW bedeutet kWh). Die Statuszeile „Einheit“ nennt Einheit und Quelle.
+- **Falle:** Ist ein Zählerstand im Archiv als normaler Wert (Aggregationstyp „Standard“) archiviert, würde der Stand als Leistung gelesen. Das Modul erkennt einen Energiezähler am Profil-Suffix (Wh/kWh/MWh) und **warnt in der Statuszeile**, mit dem Hinweis, den Aggregationstyp im Archiv auf „Zähler“ zu stellen. Danach wirkt es für neue Werte; für schon archivierte Zeiträume hilft eine Neuaggregation in der Archivsteuerung.
+- Leistungsvariablen verhalten sich unverändert. Die automatische Erkennung des Hausverbrauchs über MeterHub liefert weiter nur Leistung.
 
 ## Statusvariablen
 
