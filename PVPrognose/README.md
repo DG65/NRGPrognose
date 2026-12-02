@@ -55,6 +55,7 @@ Bei Open-Meteo/Forecast.Solar ist P10 = P50 = P90 (eine Linie ohne Band).
 | `PVF_ErrorMAPE` | Mittlerer Betragsfehler der letzten Tage (%) |
 | `PVF_Accuracy` | Prognosegüte als Text: Tagesanzahl, Bias, \|Ø-Fehler\| |
 | `PVF_Status` / `PVF_LastUpdate` | Status und Zeitpunkt der letzten Berechnung |
+| `PVF_SnowToday` / `PVF_SnowTomorrow` | Schneewarnung (−1 unbekannt, 0 keine, 1 möglich, 2 wahrscheinlich) |
 
 ## Unsicherheitsband aus echten Prognosefehlern (optional)
 
@@ -88,6 +89,39 @@ hoch" gelernt. Maßgeblich ist, was ein Ereignis verfälscht (Feld `affects` im 
 es die PV-Erzeugung betrifft; Ereignisse, die nur die Last betreffen (Grid Rewards, Boost), bleiben außen vor.
 Ohne EMS (oder ohne diese Funktion) bleibt das Verhalten unverändert.
 
+## Schnee aus der Wettervorhersage (seit Build 206)
+
+Die Einstellung „Schnee aus der Wettervorhersage“ (allgemeine Einstellungen) schätzt für heute und die Folgetage, ob
+Schnee auf den Modulen liegt. Grundlage sind Neuschnee, Schneehöhe am Boden, Temperatur und Einstrahlung je
+Ausrichtung von Open-Meteo (deine Koordinaten, ein zusätzlicher Abruf je Ausrichtung und Neuberechnung), auch wenn
+die Prognose selbst aus Forecast.Solar oder Solcast kommt.
+
+| Wahl | Wirkung |
+|---|---|
+| Aus | kein Abruf, kein Feld, Warnvariablen „unbekannt“ |
+| **Nur Warnung** (Standard) | kein Prognosewert ändert sich |
+| Warnung und Ertrag abziehen | `PVF_GetForecast`, `PVF_GetEnergyWindow` und die kWh-Variablen sind gekürzt |
+
+**Modell** (NREL, Marion u. a. 2013; Vorgaben wie in pvlib `snow.coverage_nrel`): mehr als 1 cm Neuschnee in einer
+Stunde bedeckt die Modulreihe. Abrutschen nur, wenn Lufttemperatur > Einstrahlung / (−80), dann je Stunde
+0,197 × sin(Neigung) der Reihenhöhe. Weniger als 1 cm Schnee am Boden: frei. Eigene Ergänzung: ab 1 cm Neuschnee in
+24 Stunden mindestens „möglich“. „Wahrscheinlich“ heißt: mindestens die Hälfte des Tagesertrags betroffen;
+„möglich“ ab 5 %.
+
+**Ergebnis:** Variablen `PVF_SnowToday` / `PVF_SnowTomorrow` (−1 unbekannt, 0 keine, 1 möglich, 2 wahrscheinlich)
+und in `PVF_GetForecast` das Feld `snow` (`risk`, `lossFraction` 0…1, `snowfallCm` von Vortag 12 Uhr bis Tagesende,
+`applied`, bei Abzug `kwhWithoutSnow`, `basis` `model`/`observation`). Das Feld fehlt, wenn keine Daten vorliegen,
+die älter als 24 Stunden sind oder zu einem anderen Standort bzw. anderen Generatoren gehören.
+
+**Lernen:** Tage mit mindestens halbem gerechnetem Verlust bleiben aus Selbstkalibrierung, Prognosegüte und
+Tagesgang heraus. Fehlen deshalb zu viele Tage, gilt der letzte Kalibrierfaktor bis zu 60 Tage weiter.
+Gespeicherte Day-Ahead-Prognosen bleiben die reine Modellprognose.
+
+**Grenzen:** Das Modell stammt aus Messungen in Colorado und Wisconsin und ist an unseren Anlagen noch ungeprüft.
+Die Schneevorhersage selbst ist unsicher, vor allem nahe 0 °C. Reif, Verwehungen und am unteren Rand gestauter
+Schnee kommen nicht vor. Teilbedeckung wird linear abgezogen; wegen der Strangverschaltung ist der Verlust in
+Wirklichkeit oft höher. Für Entscheidungen mit Kosten die gemessene Leistung am Tag selbst mitprüfen.
+
 ## Schnee auf den Modulen (FrigateHub)
 
 Meldet das Modul **FrigateHub** (Beobachtungsfläche der Art „PV-Module“, Beobachtung `snow_pv`) die Module als
@@ -95,15 +129,18 @@ bedeckt, kann die Prognose von **heute** das berücksichtigen. Der Schalter „S
 berücksichtigen“ (allgemeine Einstellungen) ist **standardmäßig aus**: Ohne deine Zustimmung ändert sich nie ein
 Prognosewert. Eingeschaltet, werden bei „bedeckt“ und einer Sicherheit ab 70 % alle Slots **ab jetzt** auf 0
 gesetzt, bis FrigateHub die Module wieder als frei meldet; vergangene Slots bleiben. „Teilweise bedeckt“ hat
-keinen festen Faktor und ändert nichts. **Spätere Tage bleiben unverändert** — wann Schnee abrutscht, weiß keine
-Quelle. Beobachtungen, deren letzte Prüfung länger als 2 Stunden zurückliegt (oder deren `validUntil` abgelaufen
+keinen festen Faktor und ändert nichts. Dieser Schalter ändert **spätere Tage nicht**; eine Beobachtung „frei“ oder
+„bedeckt“ setzt aber den Startzustand der Schätzung aus der Wettervorhersage (oben). Beobachtungen, deren letzte Prüfung länger als 2 Stunden zurückliegt (oder deren `validUntil` abgelaufen
 ist), gelten als unbekannt. Ohne FrigateHub bleibt alles wie bisher.
 
 Die Korrektur wird beim **Lesen** aufgelegt: Der gespeicherte Stand (`PVF_Today`, Snapshots) bleibt die reine
 Modellprognose, damit Prognosegüte, Residuen und Selbstkalibrierung nie aus einer Schneekorrektur lernen. Wer
 `PVF_Today` direkt liest, sieht die Korrektur deshalb nicht; `PVF_GetForecast($id, 0)` und
-`PVF_GetEnergyWindow()` enthalten sie. Schneetage im **Training** schließt das EMS über seine Sondereffekte
-(`EMS_GetSpecialEvents`, `affects` ∋ `pv`) aus, dafür baut die PVPrognose nichts.
+`PVF_GetEnergyWindow()` enthalten sie.
+
+**Beim Lernen** erkennt nur die Schätzung aus der Wettervorhersage Schneetage (das EMS meldet dafür keinen
+Sondereffekt). Ist sie ausgeschaltet, gehen Schneetage in die Selbstkalibrierung ein: Liegt an mehr als der Hälfte
+der Kalibriertage Schnee, kann der Faktor bis auf 0,4 sinken.
 
 ## Öffentliche Funktionen
 

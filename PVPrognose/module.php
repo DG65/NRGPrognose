@@ -37,7 +37,7 @@ define('PVF_SRC_SOLCAST',       2);
 // Minor-Bump 1.1→1.2 (12.09.2026, additiv): neue Funktion GetIntradaySnapshot()
 // ergänzt GetSnapshot() um untertägige Prognosestände. GetForecast()/
 // GetSnapshot() selbst unverändert, kein Major-Bruch.
-define('PVF_CONTRACT_FORECAST',   '1.6'); // GetForecast / GetSnapshot / GetIntradaySnapshot (1.3: +generated; 1.4: +moduleCover, nur GetForecast Offset 0; 1.5: +contractType 'forecast', +kind 'pv'; 1.6: +licensed, false = Kernfunktion pausiert, Prognose leer)
+define('PVF_CONTRACT_FORECAST',   '1.7'); // GetForecast / GetSnapshot / GetIntradaySnapshot (1.3: +generated; 1.4: +moduleCover, nur GetForecast Offset 0; 1.5: +contractType 'forecast', +kind 'pv'; 1.6: +licensed, false = Kernfunktion pausiert, Prognose leer; 1.7: +snow, nur GetForecast, alle Tage)
 define('PVF_CONTRACT_GENERATORS', '1.1'); // GetGenerators / GetModuleAreas (1.1: +acLimitKw, AC-Leistung der Anlage in kW, 0 = keine Angabe)
 define('PVF_CONTRACT_ENERGYWINDOW', '1.3'); // GetEnergyWindow (1.2: +contractType 'forecast', +kind 'pv'; 1.3: +licensed)
 define('PVF_CONTRACT_TEMPERATURE', '1.0'); // GetTemperatureForecast (Außentemperatur-Tagesmittel, z. B. für die Lastprognose)
@@ -62,8 +62,15 @@ define('PVF_FRIGS_GUID', '{114A19E4-4933-4DA4-97DE-AFD2D4AE8D53}');
 define('PVF_COVER_MAX_AGE', 7200);        // Beobachtungen, deren letzte Prüfung länger zurückliegt, gelten als unbekannt
 define('PVF_COVER_MIN_CONFIDENCE', 0.7);  // darunter wird die Bedeckung gemeldet, aber nicht eingerechnet
 
+// Schnee aus den Wetterdaten (Property PVF_SnowForecast).
+define('PVF_SNOW_OFF', 0);
+define('PVF_SNOW_WARN', 1);
+define('PVF_SNOW_REDUCE', 2);
+define('PVF_SNOW_MAX_AGE', 86400);        // ältere Schneedaten gelten als unbekannt
+
 // Gemeinsamer Lizenz-Prüfbaustein des NRG-Stack (identische Datei in jedem Modul, Vorlage pflegt das EMS).
 require_once __DIR__ . '/../libs/NRGLicense.php';
+require_once __DIR__ . '/../libs/SnowModel.php';
 
 class PVPrognose extends IPSModule
 {
@@ -75,6 +82,8 @@ class PVPrognose extends IPSModule
     private $lastRawP50 = [];
     /** Ersatzwerte, die im aktuellen Rebuild benutzt wurden (Kalibrierfaktor aus dem Cache) — für die Status-Zeile. */
     private $calibNotes = [];
+    /** Letzte Kalibrierung scheiterte, weil Schneetage fehlen (dann gilt der gemerkte Faktor länger). */
+    private $snowStarved = false;
     // Request-lokaler Cache der automatisch erkannten Einheiten je Variable
     private $unitCache = [];
     // Request-lokaler Cache des Archiv-Logging-Status je Variable
@@ -139,8 +148,9 @@ class PVPrognose extends IPSModule
     // „Was ist neu"-Banner — Vergleich läuft gegen den STRING NEWS_VERSION,
     // jede Erhöhung zeigt den Banner erneut, bis bestätigt. Nur bei
     // nutzerrelevanten Änderungsrunden hochziehen, nicht bei jedem Patch.
-    private const NEWS_VERSION = '0.31 (Build 203)';
+    private const NEWS_VERSION = '0.31 (Build 206)';
     private const NEWS_ITEMS = [
+        '❄️ New: snow warning from the weather forecast, today and the following days (suggestion from practice, thanks!). New snow, temperature and sunshine give an estimate of whether snow lies on the modules: variables “Snow warning today/tomorrow”, field “snow” in PVF_GetForecast. The default only warns and changes no forecast value; “Warning and reduce the yield” also reduces forecast and kWh values. Days with mostly covered modules are left out of self-calibration and forecast accuracy. The model comes from measurements in the USA and is not yet verified on our plants.',
         '🧭 New: orientation estimate. Under the generator list the button “Estimate orientation from measurement” finds the tilt and azimuth with which the weather of the last 90 days best explains your measured power, per power variable. The kWp and the correction do not matter for it, and the result is checked against the irradiance that the forecast really uses before it is called confirmed. Only on a button press, the location (and for the check tilt and azimuth) are sent to Open-Meteo; nothing is changed, you enter the result yourself.',
         '📈 New: back-test. Under the generator list the button “Back-test: model against measurement” recalculates the last 30 days with the historical weather of Open-Meteo and compares the result per power variable with your archived measurement: model and measured kWh, ratio, deviation in percent and, for deviations of 10 to 30 %, a value for the column “Correction”. Days with curtailed generation and days at the inverter limit are left out. Only on a button press (location, tilt and azimuth go to Open-Meteo); nothing is changed or learned.',
         '🔎 New: register lookup in the setup assistant. A new optional page “Register” looks up your plant in a public register and prefills number and power of the modules, direction, tilt and inverter power. Germany: Marktstammdatenregister of the Bundesnetzagentur (postcode and power; direction and tilt are classes, please check them); Switzerland: register of the Federal Office of Energy (the location of the first page and the power; tilt and direction per roof area). It also finds storages of the same operator in Germany. The data you take over are kept for other modules: the new function PVF_GetRegisterInfo gives them commissioning date, power, number of modules, direction, tilt and storages (kWh, kW). Only on “Next” with filled fields; leave the fields empty to skip. The registers are not official interfaces for this purpose and may be unavailable; the assistant works without them.',
@@ -260,6 +270,10 @@ class PVPrognose extends IPSModule
         // Schneebedeckung (FrigateHub `snow_pv`) in die heutige Prognose einrechnen. Standard AUS: ohne
         // Zustimmung ändert sich nie ein Prognosewert; das Feld `moduleCover` wird trotzdem gemeldet.
         $this->RegisterPropertyBoolean('PVF_SnowAdjust',    false);
+        // Schnee aus den Wetterdaten (heute und Folgetage): 0 = aus, 1 = nur Warnung (Standard, ändert keinen
+        // Prognosewert), 2 = Warnung und Ertrag abziehen. Zwischenspeicher der stündlichen Wetterwerte.
+        $this->RegisterPropertyInteger('PVF_SnowForecast',  PVF_SNOW_WARN);
+        $this->RegisterAttributeString('PVF_SnowWeather', '');
         $this->RegisterPropertyInteger('PVF_CalibDays',     21);
         // Einheit der gemessenen Generator-Leistung: 0=W, 1=kW, 2=automatisch.
         $this->RegisterPropertyInteger('PVF_PowerUnit',     2);
@@ -288,6 +302,11 @@ class PVPrognose extends IPSModule
         $this->RegisterVariableString('PVF_Accuracy',  $this->t('Forecast accuracy (planned vs. actual)'),'', 84);
         // Gesamte Modulfläche (m²) aus der Generatorliste — z.B. für das Modul InverterHub.
         $this->RegisterVariableFloat( 'PVF_ModuleArea', $this->t('Total module area (m²)'),   '', 86);
+        // Schneewarnung für eigene Automationen: -1 unbekannt (ausgeschaltet/keine Daten), 0 keine, 1 möglich,
+        // 2 wahrscheinlich.
+        $this->ensureSnowProfile();
+        $this->RegisterVariableInteger('PVF_SnowToday',    $this->t('Snow warning today'),    'PVF.SnowRisk', 90);
+        $this->RegisterVariableInteger('PVF_SnowTomorrow', $this->t('Snow warning tomorrow'), 'PVF.SnowRisk', 91);
 
         // Tages-Snapshots der Prognose (für spätere Soll-vs-Ist-Kontrolle je Tag)
         $this->RegisterAttributeString('PVF_Snapshots', '');
@@ -433,12 +452,14 @@ class PVPrognose extends IPSModule
 
         if (self::FORUM_THREAD_URL !== '' && !$this->ReadAttributeBoolean(self::ATTR_REVIEW_HINT_GONE)) {
             $form['elements'][] = [
-                'type' => 'RowLayout',
-                'name' => 'ForumHint',
+                'type' => 'ExpansionPanel',
+                'name' => 'ForumHintPanel',
+                'expanded' => true,
+                'caption' => '💬  Feedback in the Symcon forum',
                 'items' => [
-                    ['type' => 'Label', 'caption' => '💬 Feedback and test reports are welcome in the Symcon forum thread:'],
-                    ['type' => 'Label', 'link' => true, 'caption' => self::FORUM_THREAD_URL],
-                    ['type' => 'Button', 'caption' => 'Do not show again', 'onClick' => 'PVF_DismissForumHint($id);'],
+                    ['type' => 'Label', 'caption' => 'Feedback, bugs and wishes are explicitly welcome in the forum thread.'],
+                    ['type' => 'Button', 'caption' => 'To the forum thread', 'onClick' => "echo '" . self::FORUM_THREAD_URL . "';", 'link' => true],
+                    ['type' => 'Button', 'caption' => 'Got it – don’t show again', 'onClick' => 'PVF_DismissForumHint($id);'],
                 ],
             ];
         }
@@ -658,6 +679,7 @@ class PVPrognose extends IPSModule
             'ConnStatusSolcastBudget' => 'solcastBudgetStatusLine',
             'ConnStatusEms'     => 'emsStatusLine',
             'ConnStatusSnow'    => 'snowStatusLine',
+            'ConnStatusSnowForecast' => 'snowForecastStatusLine',
         ];
         $out = [];
         foreach ($builders as $name => $method) {
@@ -2765,7 +2787,7 @@ class PVPrognose extends IPSModule
     public function DismissForumHint(): void
     {
         $this->WriteAttributeBoolean(self::ATTR_REVIEW_HINT_GONE, true);
-        $this->UpdateFormField('ForumHint', 'visible', false);
+        $this->UpdateFormField('ForumHintPanel', 'visible', false);
     }
 
     /**
@@ -2972,6 +2994,10 @@ class PVPrognose extends IPSModule
             $this->SetTimerInterval('PVF_DayRollTimer', 0);
             $this->SetStatus(104);
         }
+
+        // Umschalten der Schnee-Einstellung wirkt sofort auf Warnvariablen und kWh-Werte (ohne Wetterabruf).
+        try { $this->publishSnow(); }
+        catch (\Throwable $e) { $this->log(PVF_LOG_BASIC, $this->t('Snow warning could not be updated: %s', $e->getMessage())); }
     }
 
     /** Millisekunden bis 10 s nach der nächsten lokalen Mitternacht. */
@@ -3020,6 +3046,8 @@ class PVPrognose extends IPSModule
             $this->SetValue($ident, json_encode($fc));
             $this->SetValue($kwhIds[$o], round((float)($fc['kwh'] ?? 0), 2));
         }
+        try { $this->publishSnow(); }
+        catch (\Throwable $e) { $this->log(PVF_LOG_BASIC, $this->t('Snow warning could not be updated: %s', $e->getMessage())); }
     }
 
     /**
@@ -3060,6 +3088,9 @@ class PVPrognose extends IPSModule
         try {
             $this->modelCache = null;
             $this->calibNotes = [];
+            // Schneedaten VOR dem Modell holen: Selbstkalibrierung und Prognosegüte lassen Schneetage aus.
+            try { $this->refreshSnowWeather(); }
+            catch (\Throwable $e) { $this->log(PVF_LOG_BASIC, $this->t('Snow data could not be loaded: %s', $e->getMessage())); }
             $model = $this->buildModel();
             $this->WriteAttributeInteger('PVF_ModelFailUntil', $model === null ? time() + 120 : 0);
             // Bisher blieb modelCache hier null, computeForecast() lud danach beim
@@ -3095,6 +3126,9 @@ class PVPrognose extends IPSModule
             }
             $this->saveSnapshot($fcs);
             $this->saveIntradaySnapshot($fcs);
+            // Erst nach den Snapshots (die bleiben die reine Modellprognose): Warnung und ggf. gekürzte kWh-Werte.
+            try { $this->publishSnow(); }
+            catch (\Throwable $e) { $this->log(PVF_LOG_BASIC, $this->t('Snow warning could not be updated: %s', $e->getMessage())); }
 
             $this->SetValue('PVF_LastUpdate', time());
             $status = $this->t(
@@ -3207,7 +3241,13 @@ class PVPrognose extends IPSModule
             return $this->stampContract($this->pausedForecast(strtotime('today +' . $offset . ' days')));
         }
         $fc = $this->forecastBase($offset);
-        if ($offset !== 0 || !is_array($fc)) { return $this->stampContract($fc); }
+        if (!is_array($fc)) { return $this->stampContract($fc); }
+        try {
+            $fc = $this->withSnow($fc);
+        } catch (\Throwable $e) {
+            $this->log(PVF_LOG_BASIC, $this->t('Snow warning could not be updated: %s', $e->getMessage()));
+        }
+        if ($offset !== 0) { return $this->stampContract($fc); }
         if (($fc['date'] ?? '') !== date('Y-m-d') || ($fc['generated'] ?? 0) === 0) { return $this->stampContract($fc); }
         try {
             return $this->stampContract($this->withModuleCover($fc));
@@ -3307,6 +3347,7 @@ class PVPrognose extends IPSModule
                     'confidence' => round((float)($o['confidence'] ?? 0), 2),
                     'source'     => (string)($o['source'] ?? ''),
                     'calibrated' => (bool)($o['calibrated'] ?? false),
+                    'checkedAt'  => $checked,
                 ];
                 if (isset($o['clearedAt']) && (int)$o['clearedAt'] > 0) { $obs['clearedAt'] = (int)$o['clearedAt']; }
                 // Mehrere FrigateHub-Server: die ungünstigste (höchste) Bedeckung zählt.
@@ -3345,6 +3386,232 @@ class PVPrognose extends IPSModule
             return '✅ ' . $this->t('%s. Modules: %s (certainty %d %%) – the rest of today is set to 0 until FrigateHub reports them free again.', $head, $state, (int)round($obs['confidence'] * 100));
         }
         return '✅ ' . $this->t('%s. Modules: %s (certainty %d %%) – nothing to correct.', $head, $state, (int)round($obs['confidence'] * 100));
+    }
+
+    // ----------------------------------------------------------------
+    //  Schnee aus den Wetterdaten (Rechnung: libs/SnowModel.php)
+    // ----------------------------------------------------------------
+
+    private $snowDaysCache = null;
+
+    /** Generatoren nach Ausrichtung zusammengefasst (gleiche Neigung und Azimut = ein Abruf). */
+    private function snowOrientations(): array
+    {
+        $out = [];
+        foreach ($this->pvGenerators() as $g) {
+            $key = round($g['tilt'], 1) . '/' . round($g['az'], 1);
+            if (!isset($out[$key])) { $out[$key] = ['tilt' => round($g['tilt'], 1), 'az' => round($g['az'], 1), 'kwp' => 0.0]; }
+            $out[$key]['kwp'] += max(0.0, (float)$g['kwp']);
+        }
+        return array_values($out);
+    }
+
+    /** Kennung von Standort und Ausrichtungen: Ändert sich etwas davon, gilt der Zwischenspeicher nicht mehr. */
+    private function snowKey(array $orients): string
+    {
+        $parts = [round($this->ReadPropertyFloat('PVF_Latitude'), 4), round($this->ReadPropertyFloat('PVF_Longitude'), 4)];
+        foreach ($orients as $o) { $parts[] = $o['tilt'] . '/' . $o['az'] . '/' . round($o['kwp'], 2); }
+        return md5(implode('|', $parts));
+    }
+
+    /** Open-Meteo: Neuschnee, Schneehöhe, Temperatur und Einstrahlung einer Ausrichtung. protected = Testnaht. */
+    protected function fetchSnowWeather(array $orient, int $pastDays)
+    {
+        $url = sprintf(
+            'https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s'
+            . '&hourly=global_tilted_irradiance,temperature_2m,snowfall,snow_depth&tilt=%s&azimuth=%s'
+            . '&forecast_days=%d&past_days=%d&timezone=auto&timeformat=unixtime',
+            rawurlencode((string)$this->ReadPropertyFloat('PVF_Latitude')),
+            rawurlencode((string)$this->ReadPropertyFloat('PVF_Longitude')),
+            rawurlencode((string)$orient['tilt']), rawurlencode((string)$orient['az']),
+            PVF_MAX_OFFSET + 1, $pastDays
+        );
+        $j = $this->httpGetJson($url);
+        return (is_array($j) && isset($j['hourly']['time'], $j['hourly']['snowfall'])) ? $j['hourly'] : null;
+    }
+
+    /**
+     * Holt die stündlichen Schneedaten (Vergangenheit für Modellzustand und Lernausschluss, dazu der Horizont) und
+     * speichert sie. Alles oder nichts: Scheitert eine Ausrichtung, bleibt der bisherige Stand (gilt bis 24 h).
+     */
+    private function refreshSnowWeather(): void
+    {
+        $this->snowDaysCache = null;
+        if ($this->ReadPropertyInteger('PVF_SnowForecast') === PVF_SNOW_OFF) { return; }
+        $orients = $this->snowOrientations();
+        if (count($orients) === 0) { return; }
+        $past = min(92, max($this->ReadPropertyInteger('PVF_CalibDays'), 14) + 7);
+
+        $rows = [];
+        foreach ($orients as $n => $orient) {
+            $h = $this->fetchSnowWeather($orient, $past);
+            if ($h === null) { return; }
+            foreach ($h['time'] as $i => $t) {
+                $snow = $h['snowfall'][$i] ?? null;
+                $temp = $h['temperature_2m'][$i] ?? null;
+                $gti  = $h['global_tilted_irradiance'][$i] ?? null;
+                if ($snow === null || $temp === null || $gti === null) { continue; }
+                $start = (int)$t - 3600;   // Open-Meteo stempelt das Ende der Stunde
+                if ($n === 0) {
+                    $depth = $h['snow_depth'][$i] ?? null;
+                    $rows[$start] = [$start, round((float)$snow, 2), $depth === null ? null : round((float)$depth, 3), round((float)$temp, 1), [(int)round((float)$gti)]];
+                } elseif (isset($rows[$start]) && count($rows[$start][4]) === $n) {
+                    $rows[$start][4][] = (int)round((float)$gti);
+                }
+            }
+        }
+        $count = count($orients);
+        $rows = array_values(array_filter($rows, function ($r) use ($count) { return count($r[4]) === $count; }));
+        if (count($rows) === 0) { return; }
+        $this->WriteAttributeString('PVF_SnowWeather', json_encode([
+            'ts' => time(), 'key' => $this->snowKey($orients), 'orients' => $orients, 'hours' => $rows,
+        ]));
+    }
+
+    /** Gültiger Zwischenspeicher (gleicher Standort/gleiche Ausrichtungen, höchstens 24 h alt) oder null. */
+    private function snowWeather(): ?array
+    {
+        $c = json_decode((string)$this->ReadAttributeString('PVF_SnowWeather'), true);
+        if (!is_array($c) || !isset($c['ts'], $c['key'], $c['orients'], $c['hours'])) { return null; }
+        if (time() - (int)$c['ts'] > PVF_SNOW_MAX_AGE) { return null; }
+        return $c['key'] === $this->snowKey($this->snowOrientations()) ? $c : null;
+    }
+
+    /**
+     * Modellergebnis je Kalendertag (siehe PVFSnowModel::days), zusätzlich `basis`. Leer = unbekannt (ausgeschaltet,
+     * keine oder veraltete Daten). Eine FrigateHub-Beobachtung „frei“ oder „bedeckt“ setzt den Zustand zum
+     * Prüfzeitpunkt, das Modell rechnet von dort weiter. Tage mit weniger als 20 Stunden Daten fehlen.
+     */
+    private function snowDays(): array
+    {
+        if ($this->snowDaysCache !== null) { return $this->snowDaysCache; }
+        if ($this->ReadPropertyInteger('PVF_SnowForecast') === PVF_SNOW_OFF) { return $this->snowDaysCache = []; }
+        $c = $this->snowWeather();
+        if ($c === null) { return $this->snowDaysCache = []; }
+        $hours = []; $perDate = [];
+        foreach ($c['hours'] as $r) {
+            $date = date('Y-m-d', (int)$r[0]);
+            $hours[] = ['t' => (int)$r[0], 'date' => $date, 'hour' => (int)date('G', (int)$r[0]),
+                'snow' => $r[1], 'depth' => $r[2], 'temp' => $r[3], 'gti' => $r[4]];
+            $perDate[$date] = ($perDate[$date] ?? 0) + 1;
+        }
+        $anchor = null;
+        $obs = $this->snowObservation();
+        if ($obs !== null && ($obs['level'] === 0 || ($obs['level'] === 2 && $obs['confidence'] >= PVF_COVER_MIN_CONFIDENCE))) {
+            $anchor = ['t' => $obs['checkedAt'] > 0 ? $obs['checkedAt'] : time(), 'cover' => $obs['level'] === 2 ? 1.0 : 0.0];
+        }
+        $out = [];
+        foreach (PVFSnowModel::days($hours, $c['orients'], $anchor) as $date => $d) {
+            if ($perDate[$date] < 20) { continue; }
+            $d['basis'] = ($anchor !== null && $date >= date('Y-m-d', $anchor['t'])) ? 'observation' : 'model';
+            $out[$date] = $d;
+        }
+        return $this->snowDaysCache = $out;
+    }
+
+    /**
+     * Legt das Feld `snow` auf eine Tagesprognose (Vertrag 1.7, additiv, alle Tage) und kürzt bei „Warnung und
+     * Ertrag abziehen“ die Slots um den gerechneten Verlustanteil ihrer Stunde. Wie `moduleCover` beim LESEN
+     * aufgelegt: Cache und Snapshots bleiben die reine Modellprognose.
+     */
+    private function withSnow(array $fc): array
+    {
+        if (($fc['generated'] ?? 0) === 0 || !isset($fc['date'])) { return $fc; }
+        $info = $this->snowDays()[$fc['date']] ?? null;
+        if ($info === null) { return $fc; }
+        $snow = [
+            'risk'         => $info['risk'],
+            'lossFraction' => round($info['lossFraction'], 2),
+            'snowfallCm'   => round($info['snowfallCm'], 1),
+            'applied'      => false,
+            'basis'        => $info['basis'],
+        ];
+        $slots = (int)($fc['slots'] ?? 0);
+        if ($this->ReadPropertyInteger('PVF_SnowForecast') === PVF_SNOW_REDUCE && $info['lossFraction'] > 0.0
+            && $slots > 0 && count($fc['p50'] ?? []) === $slots) {
+            $slotMin = intdiv(1440, $slots);
+            foreach (['p10', 'p50', 'p90', 'mean'] as $k) {
+                if (!is_array($fc[$k] ?? null)) { continue; }
+                for ($i = 0; $i < $slots; $i++) {
+                    $loss = $info['hourLoss'][intdiv($i * $slotMin, 60)] ?? 0.0;
+                    if ($loss > 0.0) { $fc[$k][$i] = round($fc[$k][$i] * (1.0 - $loss), 1); }
+                }
+            }
+            $snow['kwhWithoutSnow'] = $fc['kwh'];
+            $fc['kwh'] = round(array_sum($fc['p50']) * ($slotMin / 60.0) / 1000.0, 2);
+            $snow['applied'] = true;
+        }
+        $fc['snow'] = $snow;
+        return $fc;
+    }
+
+    /** Warnvariablen für heute/morgen und die kWh-Variablen (gekürzt nur bei „Warnung und Ertrag abziehen“). */
+    private function publishSnow(): void
+    {
+        $this->snowDaysCache = null;
+        $idents = ['PVF_Today', 'PVF_Tomorrow', 'PVF_DayAfter', 'PVF_Day3', 'PVF_Day4'];
+        $kwhIds = ['PVF_kWhToday', 'PVF_kWhTomorrow', 'PVF_kWhDayAfter', 'PVF_kWhDay3', 'PVF_kWhDay4'];
+        $days = $this->licensePaused() ? [] : $this->snowDays();
+        foreach (['PVF_SnowToday' => 0, 'PVF_SnowTomorrow' => 1] as $ident => $offset) {
+            $date = date('Y-m-d', strtotime('today +' . $offset . ' days'));
+            $this->SetValue($ident, isset($days[$date]) ? (int)$days[$date]['risk'] : -1);
+        }
+        if ($this->licensePaused()) { return; }
+        foreach ($idents as $o => $ident) {
+            $fc = json_decode((string)$this->GetValue($ident), true);
+            if (!is_array($fc) || ($fc['generated'] ?? 0) === 0) { continue; }
+            $fc = $this->withSnow($fc);
+            $this->SetValue($kwhIds[$o], round((float)($fc['kwh'] ?? 0), 2));
+        }
+    }
+
+    /** Rechnet das Modell für diesen vergangenen Tag überwiegende Bedeckung? Dann taugt er nicht zum Lernen. */
+    private function snowCoveredDay(string $date): bool
+    {
+        $d = $this->snowDays()[$date] ?? null;
+        return $d !== null && $d['lossFraction'] >= PVFSnowModel::LIKELY_FRACTION;
+    }
+
+    /** „keine“ / „möglich“ / „wahrscheinlich“ mit Neuschnee und Ertragsanteil für Statuszeilen. */
+    private function snowDayText(array $d): string
+    {
+        if ($d['risk'] === 0) { return $this->t('no snow expected'); }
+        $head = $d['risk'] === 2 ? $this->t('snow likely') : $this->t('snow possible');
+        return $this->t('%s (%.1f cm new snow, about %d %% of the yield affected)', $head, $d['snowfallCm'], (int)round($d['lossFraction'] * 100));
+    }
+
+    private function snowForecastStatusLine(): string
+    {
+        $mode = $this->ReadPropertyInteger('PVF_SnowForecast');
+        if ($mode === PVF_SNOW_OFF) { return $this->t('ℹ️ Snow from the weather forecast: switched off.'); }
+        $days = $this->snowDays();
+        $c = $this->snowWeather();
+        $today = $days[date('Y-m-d')] ?? null;
+        $tomorrow = $days[date('Y-m-d', strtotime('tomorrow'))] ?? null;
+        if ($c === null || $today === null || $tomorrow === null) {
+            return $this->t('⚠️ Snow from the weather forecast: no current snow data yet – they are loaded with the next recalculation.');
+        }
+        $line = $this->t('Snow from the weather forecast (Open-Meteo, loaded %s): today %s · tomorrow %s', date('d.m. H:i', (int)$c['ts']),
+            $this->snowDayText($today), $this->snowDayText($tomorrow));
+        $later = [];
+        for ($o = 2; $o <= PVF_MAX_OFFSET; $o++) {
+            $ts = strtotime('today +' . $o . ' days');
+            if (($days[date('Y-m-d', $ts)]['risk'] ?? 0) > 0) { $later[] = date('d.m.', $ts); }
+        }
+        if ($later) { $line .= ' · ' . $this->t('later snow on %s', implode(', ', $later)); }
+        $line .= $mode === PVF_SNOW_REDUCE
+            ? ' – ' . $this->t('the yield is reduced accordingly.')
+            : ' – ' . $this->t('warning only, the forecast values stay unchanged.');
+        return (($today['risk'] > 0 || $tomorrow['risk'] > 0) ? '❄️ ' : '✅ ') . $line;
+    }
+
+    private function ensureSnowProfile(): void
+    {
+        if (!function_exists('IPS_SetVariableProfileAssociation') || IPS_VariableProfileExists('PVF.SnowRisk')) { return; }
+        IPS_CreateVariableProfile('PVF.SnowRisk', VARIABLETYPE_INTEGER);
+        foreach ([-1 => $this->t('unknown'), 0 => $this->t('none'), 1 => $this->t('possible'), 2 => $this->t('likely')] as $v => $name) {
+            IPS_SetVariableProfileAssociation('PVF.SnowRisk', $v, $name, '', -1);
+        }
     }
 
     /** Die eigentliche, teure Modellberechnung — siehe forecastBase() für den Cache davor. */
@@ -3878,6 +4145,7 @@ class PVPrognose extends IPSModule
         $snapDays = 0;   // Snapshot-Tage der letzten 14 Tage (für die Erklärung im Leer-Fall)
         $noMeas   = 0;   // davon ohne Messwerte im Archiv (PowerVar nicht archiviert / leer)
         $lowMeas  = 0;   // davon mit gemessener Erzeugung unter 0,5 kWh
+        $snowOut  = 0;   // Tage, an denen die Module laut Schneemodell überwiegend bedeckt waren
 
         $specialEvents = $this->fetchSpecialEvents(14);
 
@@ -3887,6 +4155,7 @@ class PVPrognose extends IPSModule
             if (!isset($snaps[$date])) { continue; }
             $snapDays++;
             if ($this->dayHasSpecialEvent($specialEvents, $ts, $this->dayEndExclusive($ts) - 1, 'pv')) { $excluded++; continue; }
+            if ($this->snowCoveredDay($date)) { $snowOut++; continue; }
             $soll = (float)($snaps[$date]['kwh'] ?? 0);
             if ($soll <= 0) { continue; }
 
@@ -3963,6 +4232,9 @@ class PVPrognose extends IPSModule
             if ($corrupted > 0) {
                 $txt .= ' | ' . $this->t('%d day(s) excluded due to an archive fault', $corrupted);
             }
+            if ($snowOut > 0) {
+                $txt .= ' | ' . $this->t('%d day(s) excluded because of snow on the modules', $snowOut);
+            }
             $this->SetValue('PVF_Accuracy', $txt);
             $this->WriteAttributeString('PVF_AccuracyDetail', json_encode([
                 'days' => 0, 'excludedSpecialEvent' => $excluded, 'excludedArchiveFault' => $corrupted,
@@ -3994,6 +4266,9 @@ class PVPrognose extends IPSModule
         }
         if ($corrupted > 0) {
             $txt .= ' | ' . $this->t('%d day(s) excluded due to an archive fault', $corrupted);
+        }
+        if ($snowOut > 0) {
+            $txt .= ' | ' . $this->t('%d day(s) excluded because of snow on the modules', $snowOut);
         }
         if ($noisyDays > 0) {
             $txt .= ' | ' . $this->t('%d changeable-weather day(s) do not count for the level', $noisyDays);
@@ -4599,6 +4874,14 @@ class PVPrognose extends IPSModule
         $out = '';
         $solcast = $this->solcastIssueText();
         if ($solcast !== '') { $out .= ' | ' . $solcast; }
+        if ($this->ReadPropertyInteger('PVF_SnowForecast') !== PVF_SNOW_OFF) {
+            $days = $this->snowDays();
+            foreach (['today' => $this->t('today'), 'tomorrow' => $this->t('tomorrow')] as $rel => $label) {
+                $day = $days[date('Y-m-d', strtotime($rel))] ?? null;
+                if ($day !== null && $day['risk'] > 0) { $out .= ' | ❄️ ' . $label . ': ' . $this->snowDayText($day); }
+            }
+            if ($this->snowWeather() === null) { $out .= ' | ' . $this->t('⚠️ no current snow data'); }
+        }
         if (count($this->calibNotes) > 0) {
             $names = array_map(function ($n) { return $n['name']; }, $this->calibNotes);
             $oldest = min(array_map(function ($n) { return $n['ts']; }, $this->calibNotes));
@@ -4634,7 +4917,9 @@ class PVPrognose extends IPSModule
             $this->WriteAttributeString('PVF_CalibCache', json_encode($cache));
             return $fresh;
         }
-        if (isset($cache[$key]['f'], $cache[$key]['ts']) && (time() - (int)$cache[$key]['ts']) <= 3 * 86400) {
+        // Fehlen die Tage wegen Schnee, bleibt der letzte gute Faktor länger gültig (sonst fällt er auf das Rohmodell).
+        $maxAge = ($this->snowStarved ? 60 : 3) * 86400;
+        if (isset($cache[$key]['f'], $cache[$key]['ts']) && (time() - (int)$cache[$key]['ts']) <= $maxAge) {
             $name = $g['name'] !== '' ? $g['name'] : ('#' . $g['powervar']);
             $this->log(PVF_LOG_BASIC, $this->t('Calibration for %s not available — last factor %.3f from %s continues to be used',
                 $name, (float)$cache[$key]['f'], date('d.m. H:i', (int)$cache[$key]['ts'])));
@@ -4721,6 +5006,7 @@ class PVPrognose extends IPSModule
     // protected = Testnaht des Prüfstands (Kalibrier-Ausfall simulieren), sonst unverändert
     protected function calibrate(array $g)
     {
+        $this->snowStarved = false;
         // Eine Messung, die in mehreren Zeilen steht, gehört keiner einzelnen: Der Vergleich mit der Modellleistung nur
         // dieser Zeile ergäbe einen viel zu hohen Faktor (Forum Slummi, 29.11.2026).
         if ($g['powervar'] > 0 && isset($this->sharedPowerVars()[$g['powervar']])) {
@@ -4740,6 +5026,7 @@ class PVPrognose extends IPSModule
         $events = $this->calibrationEvents($days);
         $skipped = 0;
         $clipped = 0;
+        $snowed = 0;
         $share = $this->generatorAcShareW($g);          // AC-Anteil dieses Generators (0 = keine Begrenzung)
         $ratios = [];
         foreach ($perDayPast as $date => $hours) {
@@ -4747,6 +5034,8 @@ class PVPrognose extends IPSModule
             if ($pred < 0.2) { continue; }               // Nachts/triviale Tage überspringen
             $dayStart = strtotime($date);
             if ($this->dayHasSpecialEvent($events, $dayStart, $this->dayEndExclusive($dayStart) - 1, 'pv')) { $skipped++; continue; }
+            // Laut Schneemodell überwiegend bedeckt: Der geringe Ertrag sagt nichts über die Anlage.
+            if ($this->snowCoveredDay($date)) { $snowed++; continue; }
             // Tage, an denen die Anlage an die AC-Grenze stößt, zählen nicht: Die Messung ist dann vom Wechselrichter
             // begrenzt und würde als „Modell zu hoch“ gelernt (das Modell begrenzt nur die Summe, nicht diesen Generator).
             if ($share > 0.0 && max($hours) >= 0.97 * $share) { $clipped++; continue; }
@@ -4762,6 +5051,11 @@ class PVPrognose extends IPSModule
             $this->log(PVF_LOG_VERBOSE, $this->t('Calibration %s: %d day(s) at the AC limit skipped, %d days used',
                 $g['name'] !== '' ? $g['name'] : ('#' . $g['powervar']), $clipped, count($ratios)));
         }
+        if ($snowed > 0) {
+            $this->log(PVF_LOG_VERBOSE, $this->t('Calibration %s: %d day(s) with snow on the modules skipped, %d days used',
+                $g['name'] !== '' ? $g['name'] : ('#' . $g['powervar']), $snowed, count($ratios)));
+        }
+        $this->snowStarved = $snowed > 0 && count($ratios) < 5;
         if (count($ratios) < 5) { return null; }
 
         sort($ratios);

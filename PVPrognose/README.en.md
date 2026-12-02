@@ -87,6 +87,38 @@ what an event distorts (field `affects` in EMS contract 1.1): it counts if it af
 that only affect the load (Grid Rewards, boost) are left out. Without an EMS (or without this function) the
 behaviour stays unchanged.
 
+## Snow from the weather forecast (since build 206)
+
+The setting “Snow from the weather forecast” (general settings) estimates for today and the following days whether
+snow lies on the modules. It uses new snow, snow depth on the ground, temperature and irradiance per orientation
+from Open-Meteo (your coordinates, one additional call per orientation and recalculation), even if the forecast
+itself comes from Forecast.Solar or Solcast.
+
+| Choice | Effect |
+|---|---|
+| Off | no call, no field, warning variables “unknown” |
+| **Warning only** (default) | no forecast value changes |
+| Warning and reduce the yield | `PVF_GetForecast`, `PVF_GetEnergyWindow` and the kWh variables are reduced |
+
+**Model** (NREL, Marion et al. 2013; defaults as in pvlib `snow.coverage_nrel`): more than 1 cm of new snow in one
+hour covers the module row. Snow can only slide if air temperature > irradiance / (−80); then 0.197 × sin(tilt) of
+the row height slides off per hour. Less than 1 cm of snow on the ground: free. Own addition: from 1 cm of new snow
+within 24 hours at least “possible”. “Likely” means at least half of the day's yield is affected; “possible” from 5 %.
+
+**Result:** variables `PVF_SnowToday` / `PVF_SnowTomorrow` (−1 unknown, 0 none, 1 possible, 2 likely) and in
+`PVF_GetForecast` the field `snow` (`risk`, `lossFraction` 0…1, `snowfallCm` from noon of the previous day to the end
+of the day, `applied`, when reduced `kwhWithoutSnow`, `basis` `model`/`observation`). The field is missing without
+data, with data older than 24 hours, or data belonging to another location or other generators.
+
+**Learning:** days with at least half of the yield calculated as lost are left out of self-calibration, forecast
+accuracy and the time-of-day profile. If too few days remain for that reason, the last calibration factor stays valid
+for up to 60 days. Stored day-ahead forecasts remain the pure model forecast.
+
+**Limits:** the model comes from measurements in Colorado and Wisconsin and is not yet verified on our plants. The
+snowfall forecast itself is uncertain, especially near 0 °C. Hoar frost, drifts and snow piling up at the lower edge
+are not covered. Partial coverage is deducted linearly; because of the string wiring the real loss is often higher.
+For decisions that cost money, also check the measured power on the day itself.
+
 ## Snow on the modules (FrigateHub)
 
 If the module **FrigateHub** (observation area of the type “PV modules”, observation `snow_pv`) reports the
@@ -94,15 +126,19 @@ modules as covered, the forecast for **today** can take that into account. The s
 into account” (general settings) is **off by default**: no forecast value ever changes without your consent.
 When switched on, with “covered” and a certainty of at least 70 %, all slots **from now on** are set to 0 until
 FrigateHub reports the modules free again; past slots stay. “Partly covered” has no fixed factor and changes
-nothing. **Later days stay unchanged** — no source knows when snow slides off. Observations whose last check is
+nothing. This switch does **not change later days**; an observation “free” or “covered” does, however, set the
+starting state of the estimate from the weather forecast (above). Observations whose last check is
 more than 2 hours old (or whose `validUntil` has passed) count as unknown. Without FrigateHub everything stays as
 before.
 
 The correction is applied when **reading**: the stored state (`PVF_Today`, snapshots) remains the pure model
 forecast, so forecast accuracy, residuals and self-calibration never learn from a snow correction. Anyone reading
 `PVF_Today` directly therefore does not see the correction; `PVF_GetForecast($id, 0)` and
-`PVF_GetEnergyWindow()` include it. Snow days in the **training** are excluded by the EMS through its special
-effects (`EMS_GetSpecialEvents`, `affects` ∋ `pv`); PVPrognose builds nothing for that.
+`PVF_GetEnergyWindow()` include it.
+
+**When learning**, only the estimate from the weather forecast detects snow days (the EMS does not report a special
+effect for them). With it switched off, snow days enter the self-calibration: if snow lies on more than half of the
+calibration days, the factor can drop to as low as 0.4.
 
 ## Public functions
 

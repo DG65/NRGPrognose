@@ -409,12 +409,14 @@ class Lastprognose extends IPSModule
 
         if (self::FORUM_THREAD_URL !== '' && !$this->ReadAttributeBoolean(self::ATTR_REVIEW_HINT_GONE)) {
             $form['elements'][] = [
-                'type' => 'RowLayout',
-                'name' => 'ForumHint',
+                'type' => 'ExpansionPanel',
+                'name' => 'ForumHintPanel',
+                'expanded' => true,
+                'caption' => '💬  Feedback in the Symcon forum',
                 'items' => [
-                    ['type' => 'Label', 'caption' => '💬 Feedback and test reports are welcome in the Symcon forum thread:'],
-                    ['type' => 'Label', 'link' => true, 'caption' => self::FORUM_THREAD_URL],
-                    ['type' => 'Button', 'caption' => 'Do not show again', 'onClick' => 'LFC_DismissForumHint($id);'],
+                    ['type' => 'Label', 'caption' => 'Feedback, bugs and wishes are explicitly welcome in the forum thread.'],
+                    ['type' => 'Button', 'caption' => 'To the forum thread', 'onClick' => "echo '" . self::FORUM_THREAD_URL . "';", 'link' => true],
+                    ['type' => 'Button', 'caption' => 'Got it – don’t show again', 'onClick' => 'LFC_DismissForumHint($id);'],
                 ],
             ];
         }
@@ -1099,7 +1101,7 @@ class Lastprognose extends IPSModule
     public function DismissForumHint(): void
     {
         $this->WriteAttributeBoolean(self::ATTR_REVIEW_HINT_GONE, true);
-        $this->UpdateFormField('ForumHint', 'visible', false);
+        $this->UpdateFormField('ForumHintPanel', 'visible', false);
     }
 
     /**
