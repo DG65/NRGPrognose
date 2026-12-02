@@ -172,53 +172,7 @@
                 },
                 {
                     "type": "Label",
-                    "caption": "Tip: e.g. the EMS variable 'House consumption'. For a pure base-load forecast, subtract wallbox/battery charging below; heat pump and air conditioning go under “Temperature-dependent devices”."
-                },
-                {
-                    "type": "Label",
-                    "caption": "── Loads to subtract (optional) ──────────────────"
-                },
-                {
-                    "type": "List",
-                    "name": "ExcludeVars",
-                    "caption": "Loads to subtract",
-                    "add": true,
-                    "delete": true,
-                    "columns": [
-                        {
-                            "caption": "Variable",
-                            "name": "VariableID",
-                            "width": "auto",
-                            "add": 0,
-                            "edit": {
-                                "type": "SelectVariable"
-                            }
-                        }
-                    ]
-                },
-                {
-                    "type": "Label",
-                    "name": "ExcludeVarsHint",
-                    "caption": "Wallbox, battery charging … (power, unit as above) are subtracted slot by slot. IMPORTANT: these variables must be archived — otherwise they cannot be subtracted (a note appears in the status). Only positive values are subtracted; negative values count as 0. Do not enter heat pump or air conditioning here (see “Temperature-dependent devices”)."
-                },
-                {
-                    "type": "CheckBox",
-                    "name": "LFC_AutoWallboxes",
-                    "caption": "🆕 Subtract wallboxes automatically"
-                },
-                {
-                    "type": "Label",
-                    "name": "LFC_AutoWallboxesHint",
-                    "caption": "🆕 Subtract wallboxes of the NRG-Stack hubs (ChargerHub/OCPPHub) automatically"
-                },
-                {
-                    "type": "Label",
-                    "caption": "Detects the wallboxes through the hubs and subtracts their archived charging power from the house load (each wallbox only once, even if it can be reached through both hubs). Only switch it on if your house consumption variable includes the charging power. Remove wallboxes that you have already entered by hand above from the list — otherwise they are subtracted twice. What was detected is shown in the status line."
-                },
-                {
-                    "type": "Label",
-                    "name": "ConnStatusWallbox",
-                    "caption": "Wallboxes: checked when the form is opened …"
+                    "caption": "Tip: e.g. the EMS variable 'House consumption'. For a pure base-load forecast, subtract wallbox/battery charging in the section “Loads to subtract”; heat pump and air conditioning go under “Temperature-dependent devices”."
                 },
                 {
                     "type": "Label",
@@ -248,6 +202,60 @@
                     "type": "Label",
                     "name": "LFC_PresenceInvertHint",
                     "caption": "Invert logic — variable reports ABSENCE (true = nobody at home)"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "PanelAbzug",
+            "caption": "🔌 Loads to subtract (optional)",
+            "expanded": true,
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Controllable loads that are contained in the house consumption but should not count as base load, for example a wallbox or battery charging: their archived power is subtracted slot by slot. This list has nothing to do with the outdoor temperature (that is a data source and applies to the whole forecast) and not with heat pump or air conditioning (they belong under “Temperature-dependent devices”)."
+                },
+                {
+                    "type": "List",
+                    "name": "ExcludeVars",
+                    "caption": "Loads to subtract",
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Variable",
+                            "name": "VariableID",
+                            "width": "auto",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectVariable"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "name": "ExcludeVarsHint",
+                    "caption": "Wallbox, battery charging … (power, unit as under “Data sources”) are subtracted slot by slot. IMPORTANT: these variables must be archived — otherwise they cannot be subtracted (a note appears in the status). Only positive values are subtracted; negative values count as 0. Do not enter heat pump or air conditioning here (see “Temperature-dependent devices”)."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "LFC_AutoWallboxes",
+                    "caption": "🆕 Subtract wallboxes automatically"
+                },
+                {
+                    "type": "Label",
+                    "name": "LFC_AutoWallboxesHint",
+                    "caption": "🆕 Subtract wallboxes of the NRG-Stack hubs (ChargerHub/OCPPHub) automatically"
+                },
+                {
+                    "type": "Label",
+                    "caption": "Detects the wallboxes through the hubs and subtracts their archived charging power from the house load (each wallbox only once, even if it can be reached through both hubs). Only switch it on if your house consumption variable includes the charging power. Remove wallboxes that you have already entered by hand above from the list — otherwise they are subtracted twice. What was detected is shown in the status line."
+                },
+                {
+                    "type": "Label",
+                    "name": "ConnStatusWallbox",
+                    "caption": "Wallboxes: checked when the form is opened …"
                 }
             ]
         },

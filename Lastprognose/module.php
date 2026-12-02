@@ -145,8 +145,9 @@ class Lastprognose extends IPSModule
     // Ausschluss (Punkt 3) war seit der Einführung fehlerhaft (schloss
     // ALLE Tage aus statt nur die betroffenen) und wurde erst mit dem
     // EMS-Events-Wrapper-Fix zuverlässig — Wortlaut entsprechend geschärft.
-    private const NEWS_VERSION = '0.31 (Build 202)';
+    private const NEWS_VERSION = '0.31 (Build 204)';
     private const NEWS_ITEMS = [
+        '🔌 Form: the loads to subtract (wallbox, battery charging) now have their own section “Loads to subtract”, directly after the data sources. Until now they sat in the same section as the outdoor temperature and looked as if the temperature belonged to them. Nothing changes in how the fields work; saved values stay.',
         '📒 New: forecast journal and the panel “Forecast accuracy (journal)”. The module now keeps one entry per day for up to a year (forecast, what it knew at that moment, measured consumption) and evaluates it: bias and error over 7, 30 and 365 days, by outdoor temperature and by cause (weather, devices, base load). Other modules read it with LFC_GetAccuracy and LFC_GetJournal. The forecast itself does not change.',
         '🔌 Fixed: deduction list. Only positive values are subtracted from the house consumption now; a negative value (reversed sign, feed-in, noise around 0) used to ADD load and made the learned base load too high. Negative values count as 0.',
         '🔑 New: license for commercial use. If the plant (taken from the PV forecast module, otherwise from the EMS) is above 30 kWp PV power or 30 kW inverter power, it counts as commercial: a notice appears at the top of this form, and after a 30-day trial the forecast pauses (it returns empty data with licensed = false) until a license key is entered. Up to 30 kWp / 30 kW nothing changes, the module stays free for private use. One key is valid for the whole NRG-Stack; enter it in any module under “About this module”.',
@@ -161,7 +162,7 @@ class Lastprognose extends IPSModule
         '🔗 Form: what is detected automatically is no longer shown as an empty input field. With exactly one OpenWeatherData instance and an empty field, the field is hidden and the instance is shown as “🔗 taken over automatically” with the daily means received. The unit (W/kW) shows for each variable where it comes from; the field for overriding it sits collapsed under “Set unit yourself” and only opens where the automatic detection is unsure. Your own entries (✏️) take precedence, and the lines follow the selection immediately. The house consumption is not determined automatically and always remains an input field.',
         '🧹 Special days stay out of the learning material: with an NRG-Stack EMS, days on which an external intervention distorted the consumption (e.g. Grid Rewards or boost charging, §14a load limitation) are no longer used for the similar-days search, instead of only being removed from the forecast accuracy. Events that only affect the PV generation (negative price) do not count here. If the clean history is not enough for k neighbours, special days are used to fill up. Without an EMS nothing changes.',
         '🔎 New in the form: status lines show live what was detected automatically and which values are taken over — the archive, the unit per power variable (with source: profile suffix or order of magnitude), the OpenWeatherData instance with the daily means received, detected wallboxes and the EMS link. If it says ⚠️ or ⛔ there, the line tells you what to do.',
-        '🔌 New, optional: wallboxes of the NRG-Stack hubs (ChargerHub/OCPPHub) can now be subtracted from the house load automatically — switch under “Data sources (archive)”, off by default. Each wallbox is subtracted only once, even if it can be reached through both hubs; what was detected is shown in the status line. Remove wallboxes already entered by hand from the list.',
+        '🔌 New, optional: wallboxes of the NRG-Stack hubs (ChargerHub/OCPPHub) can now be subtracted from the house load automatically — switch under “Loads to subtract”, off by default. Each wallbox is subtracted only once, even if it can be reached through both hubs; what was detected is shown in the status line. Remove wallboxes already entered by hand from the list.',
         'The warning “without a new measured value” now counts from the last update instead of the last value change — a regularly reported but permanently constant power (e.g. an unused wallbox at 0 W) no longer triggers it by mistake.',
         'Daylight saving time change (25 Oct / 28 Mar): historic changeover days now enter the forecast by wall clock at 15/30-minute resolution instead of being shifted by up to half an hour; the forecast itself has 96 wall-clock slots as always.',
         'At the change of day, the stored days are shifted on at midnight, so that even direct readers of the forecast variables no longer see yesterday’s curve as “today”.',
@@ -444,7 +445,7 @@ class Lastprognose extends IPSModule
     }
 
     /** Fachpanels des Formulars: Schlüssel => Name des ExpansionPanels in form.json, in Standardreihenfolge. */
-    private const FACH_PANELS = ['allgemein' => 'PanelAllgemein', 'daten' => 'PanelDaten', 'temperatur' => 'PanelTemperatur', 'anwesenheit' => 'PanelAnwesenheit', 'modell' => 'PanelModell', 'geraete' => 'PanelGeraete', 'guete' => 'PanelGuete'];
+    private const FACH_PANELS = ['allgemein' => 'PanelAllgemein', 'daten' => 'PanelDaten', 'abzug' => 'PanelAbzug', 'temperatur' => 'PanelTemperatur', 'anwesenheit' => 'PanelAnwesenheit', 'modell' => 'PanelModell', 'geraete' => 'PanelGeraete', 'guete' => 'PanelGuete'];
 
     /**
      * Reihenfolge und Aufklapp-Zustand der Fachpanels aus der Einstellung „FormLayout“ (SUITE.md
