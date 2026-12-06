@@ -209,7 +209,8 @@
       "“%s” #%d": "“%s” #%d",
       "“%s” (#%d): %s": "“%s” (#%d): %s",
       "• %s (%s, charging power #%d%s)": "• %s (%s, Ladeleistung #%d%s)",
-      "• %s: %s – from the order of magnitude (daily maximum of the last 7 days %s)": "• %s: %s – aus der Größenordnung (Tagesmaximum der letzten 7 Tage %s)",
+      "📏 Fixed: the automatic unit detection (W/kW, and Wh/kWh for counters). It looked only at the last 7 days; a W variable that stayed under 100 W for a week (for example a PV power under snow, dark weeks, a holiday) was read as kW and the values came out 1000 times too large. Now the whole last year counts, and the suffix of the presentation (Symcon 9.1) is read as well. Nothing to do; if you choose the unit by hand, nothing changes for you.": "📏 Korrigiert: die automatische Einheiten-Erkennung (W/kW, bei Zählern Wh/kWh). Sie sah nur die letzten 7 Tage; eine W-Variable, die eine Woche unter 100 W blieb (zum Beispiel eine PV-Leistung unter Schnee, dunkle Wochen, ein Urlaub), wurde als kW gelesen und die Werte waren 1000-fach zu groß. Jetzt zählt das ganze letzte Jahr, dazu wird das Suffix der Darstellung (Symcon 9.1) gelesen. Nichts zu tun; wer die Einheit von Hand wählt, merkt nichts.",
+      "• %s: %s – from the order of magnitude (daily maximum of the last 365 days %s)": "• %s: %s – aus der Größenordnung (Tagesmaximum der letzten 365 Tage %s)",
       "• %s: %s – from the profile suffix “%s”": "• %s: %s – aus dem Profil-Suffix „%s“",
       "• %s: W assumed – neither a profile suffix nor evaluable archive data; for a kW variable please set it manually above": "• %s: W angenommen – weder Profil-Suffix noch auswertbare Archivdaten; bei einer kW-Variable bitte oben manuell festlegen",
       "• %s: ignored – %s": "• %s: ignoriert – %s",
@@ -370,7 +371,7 @@
       "Energy counter": "Energiezähler",
       "Energy counters are then read as %s: %s": "Energiezähler werden dann als %s gelesen: %s",
       "• %s: energy counter in %s – from the profile suffix “%s”": "• %s: Energiezähler in %s – aus dem Profil-Suffix „%s“",
-      "• %s: energy counter in %s – from the order of magnitude (largest daily consumption of the last 7 days %s)": "• %s: Energiezähler in %s – aus der Größenordnung (größter Tagesverbrauch der letzten 7 Tage %s)",
+      "• %s: energy counter in %s – from the order of magnitude (largest daily consumption of the last 365 days %s)": "• %s: Energiezähler in %s – aus der Größenordnung (größter Tagesverbrauch der letzten 365 Tage %s)",
       "• %s: energy counter, kWh assumed – neither a profile suffix nor evaluable archive data; for a counter in Wh please set it manually above": "• %s: Energiezähler, kWh angenommen – weder ein Profil-Suffix noch auswertbare Archivdaten; bei einem Zähler in Wh bitte oben von Hand festlegen",
       "📟 New: energy counters as a source. House consumption, the deduction list and the devices may now be an energy counter (Wh or kWh) instead of a power, if the archive stores the variable with the aggregation type “Counter”. The module detects the unit, uses the hourly values (5-minute values at a finer grid) and warns if an energy counter is archived as a normal value. Nothing changes for power variables.": "📟 Neu: Energiezähler als Quelle. Hausverbrauch, Abzugsliste und Geräte dürfen jetzt statt einer Leistung ein Energiezähler (Wh oder kWh) sein, wenn das Archiv die Variable mit dem Aggregationstyp „Zähler“ führt. Das Modul erkennt die Einheit, nutzt die Stundenwerte (bei feinerem Raster die 5-Minuten-Werte) und warnt, wenn ein Energiezähler als normaler Wert archiviert ist. Für Leistungsvariablen ändert sich nichts."
     }

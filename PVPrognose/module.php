@@ -148,8 +148,9 @@ class PVPrognose extends IPSModule
     // „Was ist neu"-Banner — Vergleich läuft gegen den STRING NEWS_VERSION,
     // jede Erhöhung zeigt den Banner erneut, bis bestätigt. Nur bei
     // nutzerrelevanten Änderungsrunden hochziehen, nicht bei jedem Patch.
-    private const NEWS_VERSION = '0.31 (Build 206)';
+    private const NEWS_VERSION = '0.31 (Build 207)';
     private const NEWS_ITEMS = [
+        '📏 Fixed: the automatic unit detection (W/kW) of the measured power. It looked only at the last 7 days; a W variable that stayed under 100 W for a week (snow on the modules, dark weeks) was read as kW and the values came out 1000 times too large. Now the whole last year counts, and the suffix of the presentation (Symcon 9.1) is read as well. Nothing to do; if you choose the unit by hand, nothing changes for you.',
         '❄️ New: snow warning from the weather forecast, today and the following days (suggestion from practice, thanks!). New snow, temperature and sunshine give an estimate of whether snow lies on the modules: variables “Snow warning today/tomorrow”, field “snow” in PVF_GetForecast. The default only warns and changes no forecast value; “Warning and reduce the yield” also reduces forecast and kWh values. Days with mostly covered modules are left out of self-calibration and forecast accuracy. The model comes from measurements in the USA and is not yet verified on our plants.',
         '🧭 New: orientation estimate. Under the generator list the button “Estimate orientation from measurement” finds the tilt and azimuth with which the weather of the last 90 days best explains your measured power, per power variable. The kWp and the correction do not matter for it, and the result is checked against the irradiance that the forecast really uses before it is called confirmed. Only on a button press, the location (and for the check tilt and azimuth) are sent to Open-Meteo; nothing is changed, you enter the result yourself.',
         '📈 New: back-test. Under the generator list the button “Back-test: model against measurement” recalculates the last 30 days with the historical weather of Open-Meteo and compares the result per power variable with your archived measurement: model and measured kWh, ratio, deviation in percent and, for deviations of 10 to 30 %, a value for the column “Correction”. Days with curtailed generation and days at the inverter limit are left out. Only on a button press (location, tilt and azimuth go to Open-Meteo); nothing is changed or learned.',
@@ -773,7 +774,7 @@ class PVPrognose extends IPSModule
             if ($u['source'] === 'profile') {
                 $lines[] = $this->t('• %s: %s – from the profile suffix “%s”', $name, $unit, $u['detail']);
             } elseif ($u['source'] === 'magnitude') {
-                $lines[] = $this->t('• %s: %s – from the order of magnitude (daily maximum of the last 7 days %s)', $name, $unit, $u['detail']);
+                $lines[] = $this->t('• %s: %s – from the order of magnitude (daily maximum of the last 365 days %s)', $name, $unit, $u['detail']);
             } else {
                 $lines[] = $this->t('• %s: W assumed – neither a profile suffix nor evaluable archive data; for a kW variable please set it manually above', $name);
                 $unsure = true;
@@ -5757,8 +5758,10 @@ class PVPrognose extends IPSModule
     }
 
     /**
-     * Automatische Einheiten-Erkennung: 1) Profil-Suffix („W"/„kW"),
-     * 2) Größenordnung der Tagesmaxima (letzte 7 Tage, < 100 → kW), 3) W.
+     * Automatische Einheiten-Erkennung: 1) Profil-Suffix („W"/„kW"), 2) Suffix der Darstellung (Symcon 9.1),
+     * 3) Größenordnung der Tagesmaxima (letzte 365 Tage, < 100 → kW), 4) W.
+     * Ein Jahr statt einer Woche (Build 207): Unter Schnee oder in dunklen Wochen bleibt eine W-Variable
+     * wochenlang unter 100 W und wurde fälschlich als kW gedeutet (Faktor 1000).
      */
     private function autoPowerFactor(int $vid): float
     {
@@ -5776,8 +5779,13 @@ class PVPrognose extends IPSModule
     {
         $v    = IPS_GetVariable($vid);
         $prof = ($v['VariableCustomProfile'] !== '') ? $v['VariableCustomProfile'] : $v['VariableProfile'];
-        if ($prof !== '' && IPS_VariableProfileExists($prof)) {
-            $rawSuffix = trim(IPS_GetVariableProfile($prof)['Suffix']);
+        $suffixes = [];
+        if ($prof !== '' && IPS_VariableProfileExists($prof)) { $suffixes[] = trim((string)IPS_GetVariableProfile($prof)['Suffix']); }
+        // Symcon 9.1: Darstellungen ohne Profil tragen das Suffix im Feld SUFFIX (fehlende Schlüssel sind kein Fehler)
+        foreach (['VariableCustomPresentation', 'VariablePresentation'] as $key) {
+            if (isset($v[$key]) && is_array($v[$key]) && isset($v[$key]['SUFFIX'])) { $suffixes[] = trim((string)$v[$key]['SUFFIX']); }
+        }
+        foreach ($suffixes as $rawSuffix) {
             $suffix = strtolower($rawSuffix);
             if ($suffix === 'kw') { return ['factor' => 1000.0, 'source' => 'profile', 'detail' => $rawSuffix]; }
             if ($suffix === 'w')  { return ['factor' => 1.0, 'source' => 'profile', 'detail' => $rawSuffix]; }
@@ -5785,7 +5793,7 @@ class PVPrognose extends IPSModule
         }
         $aid = $this->archiveID();
         if ($this->isLogged($aid, $vid)) {
-            $rows = $this->aggregatedValuesQuiet($aid, $vid, 1, strtotime('-7 days'), $this->clampEnd(time()));
+            $rows = $this->aggregatedValuesQuiet($aid, $vid, 1, strtotime('-365 days'), $this->clampEnd(time()));
             if (is_array($rows) && count($rows) > 0) {
                 $max = 0.0;
                 // Betrag des Extremwerts: bei negativer Erzeugung (Vorzeichen umkehren) ist das Tagesminimum der

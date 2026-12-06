@@ -147,8 +147,9 @@ class Lastprognose extends IPSModule
     // Ausschluss (Punkt 3) war seit der Einführung fehlerhaft (schloss
     // ALLE Tage aus statt nur die betroffenen) und wurde erst mit dem
     // EMS-Events-Wrapper-Fix zuverlässig — Wortlaut entsprechend geschärft.
-    private const NEWS_VERSION = '0.31 (Build 205)';
+    private const NEWS_VERSION = '0.31 (Build 207)';
     private const NEWS_ITEMS = [
+        '📏 Fixed: the automatic unit detection (W/kW, and Wh/kWh for counters). It looked only at the last 7 days; a W variable that stayed under 100 W for a week (for example a PV power under snow, dark weeks, a holiday) was read as kW and the values came out 1000 times too large. Now the whole last year counts, and the suffix of the presentation (Symcon 9.1) is read as well. Nothing to do; if you choose the unit by hand, nothing changes for you.',
         '📟 New: energy counters as a source. House consumption, the deduction list and the devices may now be an energy counter (Wh or kWh) instead of a power, if the archive stores the variable with the aggregation type “Counter”. The module detects the unit, uses the hourly values (5-minute values at a finer grid) and warns if an energy counter is archived as a normal value. Nothing changes for power variables.',
         '🔌 Form: the loads to subtract (wallbox, battery charging) now have their own section “Loads to subtract”, directly after the data sources. Until now they sat in the same section as the outdoor temperature and looked as if the temperature belonged to them. Nothing changes in how the fields work; saved values stay.',
         '📒 New: forecast journal and the panel “Forecast accuracy (journal)”. The module now keeps one entry per day for up to a year (forecast, what it knew at that moment, measured consumption) and evaluates it: bias and error over 7, 30 and 365 days, by outdoor temperature and by cause (weather, devices, base load). Other modules read it with LFC_GetAccuracy and LFC_GetJournal. The forecast itself does not change.',
@@ -875,7 +876,7 @@ class Lastprognose extends IPSModule
                 if ($cu['source'] === 'profile') {
                     $lines[] = $this->t('• %s: energy counter in %s – from the profile suffix “%s”', $name, $cunit, $cu['detail']);
                 } elseif ($cu['source'] === 'magnitude') {
-                    $lines[] = $this->t('• %s: energy counter in %s – from the order of magnitude (largest daily consumption of the last 7 days %s)', $name, $cunit, $cu['detail']);
+                    $lines[] = $this->t('• %s: energy counter in %s – from the order of magnitude (largest daily consumption of the last 365 days %s)', $name, $cunit, $cu['detail']);
                 } else {
                     $lines[] = $this->t('• %s: energy counter, kWh assumed – neither a profile suffix nor evaluable archive data; for a counter in Wh please set it manually above', $name);
                     $unsure = true;
@@ -887,7 +888,7 @@ class Lastprognose extends IPSModule
             if ($u['source'] === 'profile') {
                 $lines[] = $this->t('• %s: %s – from the profile suffix “%s”', $name, $unit, $u['detail']);
             } elseif ($u['source'] === 'magnitude') {
-                $lines[] = $this->t('• %s: %s – from the order of magnitude (daily maximum of the last 7 days %s)', $name, $unit, $u['detail']);
+                $lines[] = $this->t('• %s: %s – from the order of magnitude (daily maximum of the last 365 days %s)', $name, $unit, $u['detail']);
             } else {
                 $lines[] = $this->t('• %s: W assumed – neither a profile suffix nor evaluable archive data; for a kW variable please set it manually above', $name);
                 $unsure = true;
@@ -3472,8 +3473,9 @@ class Lastprognose extends IPSModule
 
     /**
      * Automatische Einheiten-Erkennung: 1) Suffix des Variablenprofils
-     * („W"/„kW"), 2) Größenordnung der Tagesmaxima der letzten 7 Tage
-     * (< 100 nur als kW plausibel), 3) Default W.
+     * („W"/„kW") oder der Darstellung (Symcon 9.1), 2) Größenordnung der Tagesmaxima der
+     * letzten 365 Tage (< 100 nur als kW plausibel), 3) Default W. Ein Jahr statt einer
+     * Woche (Build 207): Eine W-Variable, die wochenlang unter 100 W bleibt, wurde sonst als kW gedeutet.
      */
     private function autoPowerFactor(int $vid): float
     {
@@ -3489,10 +3491,7 @@ class Lastprognose extends IPSModule
      */
     private function autoPowerUnit(int $vid): array
     {
-        $v    = IPS_GetVariable($vid);
-        $prof = ($v['VariableCustomProfile'] !== '') ? $v['VariableCustomProfile'] : $v['VariableProfile'];
-        if ($prof !== '' && IPS_VariableProfileExists($prof)) {
-            $rawSuffix = trim(IPS_GetVariableProfile($prof)['Suffix']);
+        foreach ($this->variableSuffixes($vid) as $rawSuffix) {
             $suffix = strtolower($rawSuffix);
             if ($suffix === 'kw') { return ['factor' => 1000.0, 'source' => 'profile', 'detail' => $rawSuffix]; }
             if ($suffix === 'w')  { return ['factor' => 1.0, 'source' => 'profile', 'detail' => $rawSuffix]; }
@@ -3501,7 +3500,7 @@ class Lastprognose extends IPSModule
 
         $aid = $this->getArchiveID();
         if ($this->isLogged($aid, $vid)) {
-            $rows = $this->aggregatedQuiet((int)$aid, (int)$vid, 1 /* täglich */, (int)strtotime('-7 days'), (int)$this->clampEnd(time()));
+            $rows = $this->aggregatedQuiet((int)$aid, (int)$vid, 1 /* täglich */, (int)strtotime('-365 days'), (int)$this->clampEnd(time()));
             if (is_array($rows) && count($rows) > 0) {
                 $max = 0.0;
                 foreach ($rows as $r) { $max = max($max, (float)$r['Max']); }
@@ -3533,13 +3532,29 @@ class Lastprognose extends IPSModule
         return $this->counterCache[$vid] = $c;
     }
 
-    /** Suffix des Variablenprofils (z. B. „kWh“, „W“), '' ohne Profil. */
-    private function varProfileSuffix(int $vid): string
+    /**
+     * Alle Suffixe der Variable, das des Profils zuerst, dann die der Darstellungen (Symcon 9.1: Darstellungen ohne Profil
+     * tragen das Suffix im Feld SUFFIX; fehlende Schlüssel sind kein Fehler). Leere Suffixe entfallen.
+     *
+     * @return string[]
+     */
+    private function variableSuffixes(int $vid): array
     {
         $v = IPS_GetVariable($vid);
-        $prof = ($v['VariableCustomProfile'] !== '') ? $v['VariableCustomProfile'] : $v['VariableProfile'];
-        if ($prof !== '' && IPS_VariableProfileExists($prof)) { return trim((string)IPS_GetVariableProfile($prof)['Suffix']); }
-        return '';
+        $out = [];
+        $prof = (($v['VariableCustomProfile'] ?? '') !== '') ? $v['VariableCustomProfile'] : ($v['VariableProfile'] ?? '');
+        if ($prof !== '' && IPS_VariableProfileExists($prof)) { $out[] = trim((string)IPS_GetVariableProfile($prof)['Suffix']); }
+        foreach (['VariableCustomPresentation', 'VariablePresentation'] as $key) {
+            if (isset($v[$key]) && is_array($v[$key]) && isset($v[$key]['SUFFIX'])) { $out[] = trim((string)$v[$key]['SUFFIX']); }
+        }
+        return array_values(array_filter($out, function ($s) { return $s !== ''; }));
+    }
+
+    /** Erstes Suffix der Variable (z. B. „kWh“, „W“), '' ohne Profil und Darstellung. */
+    private function varProfileSuffix(int $vid): string
+    {
+        $s = $this->variableSuffixes($vid);
+        return count($s) > 0 ? $s[0] : '';
     }
 
     /** Sieht die Variable nach einem Energiezähler aus (Profil-Suffix Wh/kWh/MWh), unabhängig davon, wie sie archiviert ist? */
@@ -3550,7 +3565,7 @@ class Lastprognose extends IPSModule
 
     /**
      * Einheit eines Zählers: Faktor nach Wh. Feste Wahl (LFC_PowerUnit 0 = W → Wh, 1 = kW → kWh), sonst automatisch: Profil-Suffix
-     * (Wh/kWh/MWh), sonst die Größenordnung des größten Tagesverbrauchs der letzten 7 Tage (unter 1000 nur als kWh plausibel), sonst kWh.
+     * (Wh/kWh/MWh), sonst die Größenordnung des größten Tagesverbrauchs der letzten 365 Tage (unter 1000 nur als kWh plausibel), sonst kWh.
      *
      * @return array{factor:float, source:string, detail:string}
      */
@@ -3563,7 +3578,7 @@ class Lastprognose extends IPSModule
         if ($suffix === 'mwh') { return ['factor' => 1000000.0, 'source' => 'profile', 'detail' => $raw]; }
         $aid = $this->getArchiveID();
         if ($this->isLogged($aid, $vid)) {
-            $rows = $this->aggregatedQuiet((int)$aid, (int)$vid, 1 /* täglich */, (int)strtotime('-7 days'), (int)$this->clampEnd(time()));
+            $rows = $this->aggregatedQuiet((int)$aid, (int)$vid, 1 /* täglich */, (int)strtotime('-365 days'), (int)$this->clampEnd(time()));
             if (is_array($rows) && count($rows) > 0) {
                 $max = 0.0;
                 foreach ($rows as $r) { $max = max($max, (float)$r['Avg']); }
