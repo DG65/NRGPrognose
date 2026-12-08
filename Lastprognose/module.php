@@ -147,8 +147,9 @@ class Lastprognose extends IPSModule
     // Ausschluss (Punkt 3) war seit der Einführung fehlerhaft (schloss
     // ALLE Tage aus statt nur die betroffenen) und wurde erst mit dem
     // EMS-Events-Wrapper-Fix zuverlässig — Wortlaut entsprechend geschärft.
-    private const NEWS_VERSION = '0.31 (Build 207)';
+    private const NEWS_VERSION = '0.31 (Build 209)';
     private const NEWS_ITEMS = [
+        '🔑 New: test licenses with an expiry date. Only relevant for plants above 30 kWp / 30 kW: such a key is valid until the date it names, and the form shows that date. All NRG-Stack modules on this Symcon should be up to date, otherwise a test key may be reported as invalid.',
         '📏 Fixed: the automatic unit detection (W/kW, and Wh/kWh for counters). It looked only at the last 7 days; a W variable that stayed under 100 W for a week (for example a PV power under snow, dark weeks, a holiday) was read as kW and the values came out 1000 times too large. Now the whole last year counts, and the suffix of the presentation (Symcon 9.1) is read as well. Nothing to do; if you choose the unit by hand, nothing changes for you.',
         '📟 New: energy counters as a source. House consumption, the deduction list and the devices may now be an energy counter (Wh or kWh) instead of a power, if the archive stores the variable with the aggregation type “Counter”. The module detects the unit, uses the hourly values (5-minute values at a finer grid) and warns if an energy counter is archived as a normal value. Nothing changes for power variables.',
         '🔌 Form: the loads to subtract (wallbox, battery charging) now have their own section “Loads to subtract”, directly after the data sources. Until now they sat in the same section as the outdoor temperature and looked as if the temperature belonged to them. Nothing changes in how the fields work; saved values stay.',
@@ -1245,6 +1246,9 @@ class Lastprognose extends IPSModule
     /** Fehlertext eines nicht akzeptierten Schlüssels (aus dem englischen Prüfergebnis), übersetzt. */
     private function licenseKeyError(array $info): string
     {
+        if (preg_match('/; The test licen[cs]e expired on (\d{4}-\d{2}-\d{2})\.$/', (string)$info['reason'], $x)) {
+            return $this->t('The test license expired on %s.', $x[1]);
+        }
         if (!preg_match('/; (The licen[cs]e key [^;]*)$/', (string)$info['reason'], $m)) { return ''; }
         if (strpos($m[1], 'different Symcon licen') !== false) { return $this->t('The license key belongs to a different Symcon license.'); }
         if (preg_match('/covers version (\d+)\.x only/', $m[1], $v)) {
@@ -1270,9 +1274,15 @@ class Lastprognose extends IPSModule
                 );
                 break;
             case 'licensed':
-                $txt = (strpos((string)$info['text'], 'cannot be verified') !== false)
-                    ? '✅ ' . $this->t('License key present but cannot be verified (PHP sodium missing).')
-                    : '✅ ' . ($info['licensee'] !== '' ? $this->t('Licensed to %s.', $info['licensee']) : $this->t('Licensed.'));
+                // 'expires' fehlt, wenn eine ältere Kopie von NRGLicense zuerst geladen wurde (class_exists).
+                $until = (string)($info['expires'] ?? '');
+                if (strpos((string)$info['text'], 'cannot be verified') !== false) {
+                    $txt = '✅ ' . $this->t('License key present but cannot be verified (PHP sodium missing).');
+                } elseif ($until !== '') {
+                    $txt = '✅ ' . $this->t('Test license for %s until %s.', $info['licensee'], $until);
+                } else {
+                    $txt = '✅ ' . ($info['licensee'] !== '' ? $this->t('Licensed to %s.', $info['licensee']) : $this->t('Licensed.'));
+                }
                 break;
             default:
                 return '';

@@ -14,6 +14,9 @@ declare(strict_types=1);
  *   sym          = optional, bindet an die Symcon-Lizenz (sha256 des Lizenznehmers, gekürzt)
  *   major        = dauerhaft lizenziert für alle Releases bis einschließlich dieser Hauptversion
  *   updatesUntil = Subskription: zusätzlich jedes Release mit Datum <= diesem Tag (optional)
+ *   exp          = Testschlüssel (ab 1.3.0): gültig bis einschließlich diesem Tag (UTC), unabhängig von major.
+ *                  Testschlüssel tragen major -1 und kein updatesUntil, damit Kopien < 1.3.0 sie ablehnen
+ *                  (sonst würde aus dem Test eine Dauerlizenz).
  * Prüfung offline, ein Schlüssel gilt für den ganzen Stack (kein Bundle-Bezug, bundle nur für Text/Log).
  */
 // Jede DG65-Bibliothek bringt eine eigene Kopie mit; laufen mehrere im selben PHP-Prozess,
@@ -21,7 +24,7 @@ declare(strict_types=1);
 if (!class_exists('NRGLicense', false)) {
     class NRGLicense
     {
-        public const VERSION = '1.2.0';
+        public const VERSION = '1.3.0';
         public const LIMIT_KWP = 30.0;
         public const LIMIT_KW = 30.0;
         public const TRIAL_DAYS = 30;
@@ -38,11 +41,12 @@ if (!class_exists('NRGLicense', false)) {
         private static $sinceCache = null; // [time, earliest]
 
         /**
-         * @return array{state:string,daysLeft:int,licensee:string,reason:string,text:string,licensed:bool}
+         * @return array{state:string,daysLeft:int,licensee:string,expires:string,reason:string,text:string,licensed:bool}
+         * expires = Ablaufdatum Y-m-d bei Testschlüssel, sonst ''
          */
         public static function evaluate(string $key, string $bundle, string $libVersion, int $libDate, float $kwp, float $acKw, int $now, int $firstExceeded): array
         {
-            $result = ['state' => 'free', 'daysLeft' => 0, 'licensee' => '', 'reason' => '', 'text' => '', 'licensed' => true];
+            $result = ['state' => 'free', 'daysLeft' => 0, 'licensee' => '', 'expires' => '', 'reason' => '', 'text' => '', 'licensed' => true];
 
             $commercial = ($kwp > self::LIMIT_KWP) || ($acKw > self::LIMIT_KW);
             if (!$commercial) {
@@ -52,10 +56,11 @@ if (!class_exists('NRGLicense', false)) {
 
             $key = trim($key);
             if ($key !== '') {
-                $check = self::verify($key, $libVersion, $libDate);
+                $check = self::verify($key, $libVersion, $libDate, $now);
                 if ($check['ok']) {
                     $result['state'] = 'licensed';
                     $result['licensee'] = $check['licensee'];
+                    $result['expires'] = $check['expires'];
                     $result['text'] = $check['hint'] !== '' ? $check['hint'] : sprintf('Licensed to %s.', $check['licensee']);
                     return $result;
                 }
@@ -76,10 +81,13 @@ if (!class_exists('NRGLicense', false)) {
             return $result;
         }
 
-        /** @return array{ok:bool,licensee:string,error:string,hint:string} */
-        public static function verify(string $key, string $libVersion, int $libDate): array
+        /** @return array{ok:bool,licensee:string,expires:string,error:string,hint:string} */
+        public static function verify(string $key, string $libVersion, int $libDate, int $now = 0): array
         {
-            $out = ['ok' => false, 'licensee' => '', 'error' => '', 'hint' => ''];
+            $out = ['ok' => false, 'licensee' => '', 'expires' => '', 'error' => '', 'hint' => ''];
+            if ($now <= 0) {
+                $now = time();
+            }
             $parts = explode('.', $key);
             if (count($parts) !== 3 || $parts[0] !== 'NRG1') {
                 $out['error'] = 'The licence key is invalid.';
@@ -117,6 +125,23 @@ if (!class_exists('NRGLicense', false)) {
                 $out['error'] = 'The licence key belongs to a different Symcon licence.';
                 return $out;
             }
+        }
+
+        // Testschlüssel (1.3.0): gilt bis einschließlich exp, unabhängig von der Hauptversion.
+        if (isset($payload['exp'])) {
+            $exp = strtotime((string) $payload['exp'] . ' 23:59:59 UTC');
+            if ($exp === false) {
+                $out['error'] = 'The licence key is invalid.';
+                return $out;
+            }
+            if ($now > $exp) {
+                $out['error'] = sprintf('The test licence expired on %s.', gmdate('Y-m-d', $exp));
+                return $out;
+            }
+            $out['ok'] = true;
+            $out['expires'] = gmdate('Y-m-d', $exp);
+            $out['hint'] = sprintf('Test licence for %s until %s.', $out['licensee'], $out['expires']);
+            return $out;
         }
 
         $libMajor = (int) explode('.', $libVersion)[0];

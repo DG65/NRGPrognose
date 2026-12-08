@@ -148,8 +148,9 @@ class PVPrognose extends IPSModule
     // „Was ist neu"-Banner — Vergleich läuft gegen den STRING NEWS_VERSION,
     // jede Erhöhung zeigt den Banner erneut, bis bestätigt. Nur bei
     // nutzerrelevanten Änderungsrunden hochziehen, nicht bei jedem Patch.
-    private const NEWS_VERSION = '0.31 (Build 208)';
+    private const NEWS_VERSION = '0.31 (Build 209)';
     private const NEWS_ITEMS = [
+        '🔑 New: test licenses with an expiry date. Only relevant for plants above 30 kWp / 30 kW: such a key is valid until the date it names, and the form shows that date. All NRG-Stack modules on this Symcon should be up to date, otherwise a test key may be reported as invalid.',
         '📷 Changed: snow on the modules from FrigateHub. A camera observation that is not calibrated (the detection of FrigateHub is not yet) no longer changes the snow warning from the weather forecast, so a wrong “free” cannot cancel a warning. The switch “Take snow into account” works for today as before.',
         '📏 Fixed: the automatic unit detection (W/kW) of the measured power. It looked only at the last 7 days; a W variable that stayed under 100 W for a week (snow on the modules, dark weeks) was read as kW and the values came out 1000 times too large. Now the whole last year counts, and the suffix of the presentation (Symcon 9.1) is read as well. Nothing to do; if you choose the unit by hand, nothing changes for you.',
         '❄️ New: snow warning from the weather forecast, today and the following days (suggestion from practice, thanks!). New snow, temperature and sunshine give an estimate of whether snow lies on the modules: variables “Snow warning today/tomorrow”, field “snow” in PVF_GetForecast. The default only warns and changes no forecast value; “Warning and reduce the yield” also reduces forecast and kWh values. Days with mostly covered modules are left out of self-calibration and forecast accuracy. The model comes from measurements in the USA and is not yet verified on our plants.',
@@ -2902,6 +2903,9 @@ class PVPrognose extends IPSModule
     /** Fehlertext eines nicht akzeptierten Schlüssels (aus dem englischen Prüfergebnis), übersetzt. */
     private function licenseKeyError(array $info): string
     {
+        if (preg_match('/; The test licen[cs]e expired on (\d{4}-\d{2}-\d{2})\.$/', (string)$info['reason'], $x)) {
+            return $this->t('The test license expired on %s.', $x[1]);
+        }
         if (!preg_match('/; (The licen[cs]e key [^;]*)$/', (string)$info['reason'], $m)) { return ''; }
         if (strpos($m[1], 'different Symcon licen') !== false) { return $this->t('The license key belongs to a different Symcon license.'); }
         if (preg_match('/covers version (\d+)\.x only/', $m[1], $v)) {
@@ -2927,9 +2931,15 @@ class PVPrognose extends IPSModule
                 );
                 break;
             case 'licensed':
-                $txt = (strpos((string)$info['text'], 'cannot be verified') !== false)
-                    ? '✅ ' . $this->t('License key present but cannot be verified (PHP sodium missing).')
-                    : '✅ ' . ($info['licensee'] !== '' ? $this->t('Licensed to %s.', $info['licensee']) : $this->t('Licensed.'));
+                // 'expires' fehlt, wenn eine ältere Kopie von NRGLicense zuerst geladen wurde (class_exists).
+                $until = (string)($info['expires'] ?? '');
+                if (strpos((string)$info['text'], 'cannot be verified') !== false) {
+                    $txt = '✅ ' . $this->t('License key present but cannot be verified (PHP sodium missing).');
+                } elseif ($until !== '') {
+                    $txt = '✅ ' . $this->t('Test license for %s until %s.', $info['licensee'], $until);
+                } else {
+                    $txt = '✅ ' . ($info['licensee'] !== '' ? $this->t('Licensed to %s.', $info['licensee']) : $this->t('Licensed.'));
+                }
                 break;
             default:
                 return '';
