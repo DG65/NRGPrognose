@@ -107,7 +107,7 @@ within 24 hours at least “possible”. “Likely” means at least half of the
 
 **Result:** variables `PVF_SnowToday` / `PVF_SnowTomorrow` (−1 unknown, 0 none, 1 possible, 2 likely) and in
 `PVF_GetForecast` the field `snow` (`risk`, `lossFraction` 0…1, `snowfallCm` from noon of the previous day to the end
-of the day, `applied`, when reduced `kwhWithoutSnow`, `basis` `model`/`observation`). The field is missing without
+of the day, `applied`, when reduced `kwhWithoutSnow`, `basis` `model`/`observation`, the latter only with a calibrated camera report). The field is missing without
 data, with data older than 24 hours, or data belonging to another location or other generators.
 
 **Learning:** days with at least half of the yield calculated as lost are left out of self-calibration, forecast
@@ -121,12 +121,19 @@ For decisions that cost money, also check the measured power on the day itself.
 
 ## Snow on the modules (FrigateHub)
 
+> ⚠️ **Not yet verified on real snow.** FrigateHub delivers the report from 0.37.0 (currently beta). The detection
+> measures the share of white in the zone; its thresholds were set on artificial images only. It therefore reports
+> itself as not calibrated (`calibrated` = false) and does **not** change the snow warning from the weather forecast.
+>
+> Setup: draw a zone around the modules in Frigate and select it in the FrigateHub camera instance under the section
+> for snow on PV modules. At night and at dusk there is no report.
+
 If the module **FrigateHub** (observation area of the type “PV modules”, observation `snow_pv`) reports the
 modules as covered, the forecast for **today** can take that into account. The switch “Take snow on the modules
 into account” (general settings) is **off by default**: no forecast value ever changes without your consent.
 When switched on, with “covered” and a certainty of at least 70 %, all slots **from now on** are set to 0 until
 FrigateHub reports the modules free again; past slots stay. “Partly covered” has no fixed factor and changes
-nothing. This switch does **not change later days**; an observation “free” or “covered” does, however, set the
+nothing. This switch does **not change later days**. Only a **calibrated** observation “free” or “covered” sets the
 starting state of the estimate from the weather forecast (above). Observations whose last check is
 more than 2 hours old (or whose `validUntil` has passed) count as unknown. Without FrigateHub everything stays as
 before.

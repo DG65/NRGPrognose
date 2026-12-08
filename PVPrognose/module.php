@@ -148,8 +148,9 @@ class PVPrognose extends IPSModule
     // „Was ist neu"-Banner — Vergleich läuft gegen den STRING NEWS_VERSION,
     // jede Erhöhung zeigt den Banner erneut, bis bestätigt. Nur bei
     // nutzerrelevanten Änderungsrunden hochziehen, nicht bei jedem Patch.
-    private const NEWS_VERSION = '0.31 (Build 207)';
+    private const NEWS_VERSION = '0.31 (Build 208)';
     private const NEWS_ITEMS = [
+        '📷 Changed: snow on the modules from FrigateHub. A camera observation that is not calibrated (the detection of FrigateHub is not yet) no longer changes the snow warning from the weather forecast, so a wrong “free” cannot cancel a warning. The switch “Take snow into account” works for today as before.',
         '📏 Fixed: the automatic unit detection (W/kW) of the measured power. It looked only at the last 7 days; a W variable that stayed under 100 W for a week (snow on the modules, dark weeks) was read as kW and the values came out 1000 times too large. Now the whole last year counts, and the suffix of the presentation (Symcon 9.1) is read as well. Nothing to do; if you choose the unit by hand, nothing changes for you.',
         '❄️ New: snow warning from the weather forecast, today and the following days (suggestion from practice, thanks!). New snow, temperature and sunshine give an estimate of whether snow lies on the modules: variables “Snow warning today/tomorrow”, field “snow” in PVF_GetForecast. The default only warns and changes no forecast value; “Warning and reduce the yield” also reduces forecast and kWh values. Days with mostly covered modules are left out of self-calibration and forecast accuracy. The model comes from measurements in the USA and is not yet verified on our plants.',
         '🧭 New: orientation estimate. Under the generator list the button “Estimate orientation from measurement” finds the tilt and azimuth with which the weather of the last 90 days best explains your measured power, per power variable. The kWp and the correction do not matter for it, and the result is checked against the irradiance that the forecast really uses before it is called confirmed. Only on a button press, the location (and for the check tilt and azimuth) are sent to Open-Meteo; nothing is changed, you enter the result yourself.',
@@ -3377,6 +3378,13 @@ class PVPrognose extends IPSModule
         }
         $levels = [0 => $this->t('free'), 1 => $this->t('partly covered'), 2 => $this->t('covered')];
         $state = $levels[$obs['level']];
+        $line = $this->snowObservationText($obs, $head, $state, $adjust);
+        // Ungeeicht (Build 208): die Meldung verändert die Schneeschätzung aus der Wettervorhersage nicht (snowDays()).
+        return $obs['calibrated'] ? $line : $line . ' ' . $this->t('The detection is not calibrated: it does not change the snow estimate from the weather forecast.');
+    }
+
+    private function snowObservationText(array $obs, string $head, string $state, bool $adjust): string
+    {
         if (!$adjust) {
             return '✅ ' . $this->t('%s. Modules: %s (certainty %d %%). The switch below is off – the value is only passed on as “moduleCover”, the forecast stays unchanged.', $head, $state, (int)round($obs['confidence'] * 100));
         }
@@ -3480,8 +3488,10 @@ class PVPrognose extends IPSModule
 
     /**
      * Modellergebnis je Kalendertag (siehe PVFSnowModel::days), zusätzlich `basis`. Leer = unbekannt (ausgeschaltet,
-     * keine oder veraltete Daten). Eine FrigateHub-Beobachtung „frei“ oder „bedeckt“ setzt den Zustand zum
-     * Prüfzeitpunkt, das Modell rechnet von dort weiter. Tage mit weniger als 20 Stunden Daten fehlen.
+     * keine oder veraltete Daten). Eine GEEICHTE FrigateHub-Beobachtung (`calibrated`) „frei“ oder „bedeckt“ setzt den
+     * Zustand zum Prüfzeitpunkt, das Modell rechnet von dort weiter. Ungeeicht (Build 208) bleibt das Wettermodell
+     * unberührt: eine falsche Meldung „frei“ hätte sonst die Warnung für heute und die Folgetage aufgehoben.
+     * Tage mit weniger als 20 Stunden Daten fehlen.
      */
     private function snowDays(): array
     {
@@ -3498,7 +3508,7 @@ class PVPrognose extends IPSModule
         }
         $anchor = null;
         $obs = $this->snowObservation();
-        if ($obs !== null && ($obs['level'] === 0 || ($obs['level'] === 2 && $obs['confidence'] >= PVF_COVER_MIN_CONFIDENCE))) {
+        if ($obs !== null && $obs['calibrated'] && ($obs['level'] === 0 || ($obs['level'] === 2 && $obs['confidence'] >= PVF_COVER_MIN_CONFIDENCE))) {
             $anchor = ['t' => $obs['checkedAt'] > 0 ? $obs['checkedAt'] : time(), 'cover' => $obs['level'] === 2 ? 1.0 : 0.0];
         }
         $out = [];

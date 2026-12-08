@@ -110,7 +110,7 @@ Stunde bedeckt die Modulreihe. Abrutschen nur, wenn Lufttemperatur > Einstrahlun
 
 **Ergebnis:** Variablen `PVF_SnowToday` / `PVF_SnowTomorrow` (−1 unbekannt, 0 keine, 1 möglich, 2 wahrscheinlich)
 und in `PVF_GetForecast` das Feld `snow` (`risk`, `lossFraction` 0…1, `snowfallCm` von Vortag 12 Uhr bis Tagesende,
-`applied`, bei Abzug `kwhWithoutSnow`, `basis` `model`/`observation`). Das Feld fehlt, wenn keine Daten vorliegen,
+`applied`, bei Abzug `kwhWithoutSnow`, `basis` `model`/`observation`, letzteres nur bei geeichter Kamerameldung). Das Feld fehlt, wenn keine Daten vorliegen,
 die älter als 24 Stunden sind oder zu einem anderen Standort bzw. anderen Generatoren gehören.
 
 **Lernen:** Tage mit mindestens halbem gerechnetem Verlust bleiben aus Selbstkalibrierung, Prognosegüte und
@@ -124,13 +124,20 @@ Wirklichkeit oft höher. Für Entscheidungen mit Kosten die gemessene Leistung a
 
 ## Schnee auf den Modulen (FrigateHub)
 
+> ⚠️ **Noch nicht an echtem Schnee geprüft.** FrigateHub liefert die Meldung ab 0.37.0 (derzeit Beta). Die Erkennung
+> misst den Weißanteil in der Zone; ihre Schwellen wurden nur an künstlichen Bildern eingestellt. Sie meldet sich
+> deshalb als nicht geeicht (`calibrated` = false) und verändert die Schneewarnung aus der Wettervorhersage **nicht**.
+>
+> Einrichtung: in Frigate eine Zone um die Module zeichnen und in der FrigateHub-Kamera-Instanz unter
+> „❄️ Schnee auf PV-Modulen“ auswählen. Nachts und in der Dämmerung gibt es keine Meldung.
+
 Meldet das Modul **FrigateHub** (Beobachtungsfläche der Art „PV-Module“, Beobachtung `snow_pv`) die Module als
 bedeckt, kann die Prognose von **heute** das berücksichtigen. Der Schalter „Schnee auf den Modulen
 berücksichtigen“ (allgemeine Einstellungen) ist **standardmäßig aus**: Ohne deine Zustimmung ändert sich nie ein
 Prognosewert. Eingeschaltet, werden bei „bedeckt“ und einer Sicherheit ab 70 % alle Slots **ab jetzt** auf 0
 gesetzt, bis FrigateHub die Module wieder als frei meldet; vergangene Slots bleiben. „Teilweise bedeckt“ hat
-keinen festen Faktor und ändert nichts. Dieser Schalter ändert **spätere Tage nicht**; eine Beobachtung „frei“ oder
-„bedeckt“ setzt aber den Startzustand der Schätzung aus der Wettervorhersage (oben). Beobachtungen, deren letzte Prüfung länger als 2 Stunden zurückliegt (oder deren `validUntil` abgelaufen
+keinen festen Faktor und ändert nichts. Dieser Schalter ändert **spätere Tage nicht**. Nur eine **geeichte**
+Beobachtung „frei“ oder „bedeckt“ setzt den Startzustand der Schätzung aus der Wettervorhersage (oben). Beobachtungen, deren letzte Prüfung länger als 2 Stunden zurückliegt (oder deren `validUntil` abgelaufen
 ist), gelten als unbekannt. Ohne FrigateHub bleibt alles wie bisher.
 
 Die Korrektur wird beim **Lesen** aufgelegt: Der gespeicherte Stand (`PVF_Today`, Snapshots) bleibt die reine
