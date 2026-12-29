@@ -156,7 +156,7 @@ eines fremden Moduls. Was ein anderes Modul liefern muss, steht in der kurzen An
 
 ## Ausbaustufen
 
-- **Auflösung** 60/30/15 min wählbar (Modellparameter). 60 min nutzt das Stundenaggregat,
+- **Auflösung** 60/30/15 min wählbar (Modellparameter). 60 min nutzt die 5-Minuten-Werte des Archivs (fehlen sie, das Stundenaggregat),
   feinere Stufen integrieren aus den Rohwerten — benötigt entsprechend feine Archivierung.
 - **Regionale Feiertage** über die Bundesland-Auswahl (Modellparameter).
 - **Feature-Gewichte** in `distance()` justieren (`wDT/wDL/wHDD/wPres`).

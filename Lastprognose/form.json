@@ -431,7 +431,7 @@
                 {
                     "type": "Label",
                     "name": "LFC_LookbackDaysHint",
-                    "caption": "History depth: the default is 365 days. With a very large archive (millions of values) a time resolution of 60 minutes is much faster: then the hourly aggregates of the archive are read; with 30 or 15 minutes the raw values of every day are read."
+                    "caption": "History depth: the default is 365 days. With a very large archive (millions of values) a time resolution of 60 minutes is much faster: then the precalculated values of the archive are read; with 30 or 15 minutes the raw values of every day are read."
                 },
                 {
                     "type": "NumberSpinner",
@@ -508,7 +508,7 @@
                 },
                 {
                     "type": "Label",
-                    "caption": "Note: 30/15 min are integrated from the raw values and need correspondingly fine archiving over the history period. For older days without raw data the coverage is lost (the day is skipped). 60 min uses the robust hourly aggregate."
+                    "caption": "Note: 30/15 min are integrated from the raw values and need correspondingly fine archiving over the history period. For older days without raw data the coverage is lost (the day is skipped). 60 min uses the precalculated 5-minute values of the archive."
                 },
                 {
                     "type": "Select",

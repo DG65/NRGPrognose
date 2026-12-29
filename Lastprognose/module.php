@@ -118,6 +118,8 @@ class Lastprognose extends IPSModule
     private $poolExcluded = 0;
     // Temperaturabhängige Geräte (Build 152): Tageshistorie je Variable und Regressionsmodell je Variable|Modus, request-lokal.
     private $wpHistCache = [];
+    // Tagesprofile je Variable|Tagesbeginn, request-lokal (Build 211).
+    private $dayProfileCache = [];
     private $wpModelCache = [];
     // Pegelfaktor je Variable|Modus (Build 168): ['f' => Faktor, 'n' => Anzahl der eingegangenen Tage], request-lokal.
     private $wpLevelCache = [];
@@ -2857,7 +2859,15 @@ class Lastprognose extends IPSModule
         return strtotime('tomorrow', $start);
     }
 
+    /** Tagesprofil je Variable und Tag, einmal je Aufruf: die fünf Prognosetage lesen dieselbe Historie (Build 211). */
     private function dayProfile(int $varID, int $ts)
+    {
+        $key = $varID . '|' . strtotime('today', $ts);
+        if (!array_key_exists($key, $this->dayProfileCache)) { $this->dayProfileCache[$key] = $this->readDayProfile($varID, $ts); }
+        return $this->dayProfileCache[$key];
+    }
+
+    private function readDayProfile(int $varID, int $ts)
     {
         if ($varID <= 0 || !IPS_VariableExists($varID)) { return null; }
         $aid = $this->getArchiveID();

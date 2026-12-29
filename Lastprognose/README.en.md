@@ -48,7 +48,7 @@ holiday), the **day length**, the **heating degree** (from the outdoor temperatu
 
 House consumption, the deduction list and the temperature-dependent devices may be an **energy counter** (Wh/kWh) instead of a **power** (W/kW). Requirement: the variable is set to the **aggregation type “Counter”** in the archive. The archive then delivers the **consumption** per period (Symcon itself handles overflows and meter changes); the module turns it into the mean power per slot.
 
-- **Hourly grid (60 min):** from the hourly aggregate. **Quarter/half hour:** from the 5-minute level of the archive (there is no 15-minute level); if it is missing, the hourly aggregate is spread evenly over the slots of the hour.
+- **Hourly grid (60 min):** for a counter from the hourly aggregate. **Quarter/half hour:** from the 5-minute level of the archive (there is no 15-minute level); if it is missing, the hourly aggregate is spread evenly over the slots of the hour.
 - **Unit:** from the profile suffix (Wh/kWh/MWh), otherwise from the order of magnitude of the largest daily consumption of the last 7 days, otherwise kWh; can be set under “Unit” (W means Wh for a counter, kW means kWh). The status line “Unit” names unit and source.
 - **Pitfall:** if a counter reading is archived as a normal value (aggregation type “Standard”), the reading would be read as power. The module recognizes an energy counter by the profile suffix (Wh/kWh/MWh) and **warns in the status line**, with the hint to set the aggregation type in the archive to “Counter”. This applies to new values; already archived periods need a re-aggregation in the Archive Control.
 - Power variables behave unchanged. The automatic detection of the house consumption through MeterHub still delivers only power.

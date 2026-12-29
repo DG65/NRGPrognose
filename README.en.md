@@ -150,7 +150,7 @@ including those of a third-party module. What another module has to deliver is d
 
 ## Extension stages
 
-- **Resolution** 60/30/15 min selectable (model parameters). 60 min uses the hourly aggregate, finer steps
+- **Resolution** 60/30/15 min selectable (model parameters). 60 min uses the 5-minute values of the archive (the hourly aggregate if they are missing), finer steps
   integrate from the raw values — this needs correspondingly fine archiving.
 - **Regional public holidays** through the federal-state selection (model parameters).
 - Adjust the **feature weights** in `distance()` (`wDT/wDL/wHDD/wPres`).
