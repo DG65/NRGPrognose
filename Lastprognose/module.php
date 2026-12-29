@@ -147,8 +147,9 @@ class Lastprognose extends IPSModule
     // Ausschluss (Punkt 3) war seit der Einführung fehlerhaft (schloss
     // ALLE Tage aus statt nur die betroffenen) und wurde erst mit dem
     // EMS-Events-Wrapper-Fix zuverlässig — Wortlaut entsprechend geschärft.
-    private const NEWS_VERSION = '0.31 (Build 209)';
+    private const NEWS_VERSION = '0.31 (Build 210)';
     private const NEWS_ITEMS = [
+        '📊 Improved: measured values from the archive. Symcon\'s hourly and daily archive values are unreliable for power variables that are compacted to one value per minute (the daily value up to 30 % too high, single hours more than 10 % off). The module now reads the 5-minute values (hourly profiles of the house consumption, the largest daily consumption, unit detection) and the hourly mean for daily means such as the outdoor temperature. Nothing to do; if the 5-minute values are missing, it falls back to the old values.',
         '🔑 New: test licenses with an expiry date. Only relevant for plants above 30 kWp / 30 kW: such a key is valid until the date it names, and the form shows that date. All NRG-Stack modules on this Symcon should be up to date, otherwise a test key may be reported as invalid.',
         '📏 Fixed: the automatic unit detection (W/kW, and Wh/kWh for counters). It looked only at the last 7 days; a W variable that stayed under 100 W for a week (for example a PV power under snow, dark weeks, a holiday) was read as kW and the values came out 1000 times too large. Now the whole last year counts, and the suffix of the presentation (Symcon 9.1) is read as well. Nothing to do; if you choose the unit by hand, nothing changes for you.',
         '📟 New: energy counters as a source. House consumption, the deduction list and the devices may now be an energy counter (Wh or kWh) instead of a power, if the archive stores the variable with the aggregation type “Counter”. The module detects the unit, uses the hourly values (5-minute values at a finer grid) and warns if an energy counter is archived as a normal value. Nothing changes for power variables.',
@@ -757,7 +758,7 @@ class Lastprognose extends IPSModule
      */
     private function consumptionSignReason(int $aid, int $pid): string
     {
-        $rows = $this->aggregatedQuiet((int)$aid, (int)$pid, 0, (int)strtotime('-7 days'), (int)$this->clampEnd(time()));
+        $rows = $this->hourlyRowsQuiet((int)$aid, (int)$pid, (int)strtotime('-7 days'), (int)$this->clampEnd(time()));
         $vals = [];
         if (is_array($rows)) {
             foreach ($rows as $r) { if (isset($r['Avg'])) { $vals[] = (float)$r['Avg']; } }
@@ -2765,6 +2766,61 @@ class Lastprognose extends IPSModule
         }
     }
 
+    /**
+     * Stundenzeilen einer Leistungs- oder Zeitreihenvariablen aus der 5-Minuten-Stufe (Build 210). Die Stunden- und Tagesstufe des
+     * Archivs rechnen bei Variablen, die mit „ein Wert je Minute“ verdichtet sind, nicht zuverlässig (Fund Archiv-Doktor 26.12.2026:
+     * auf Dietmars Anlage Tagessumme der Stufe 1 bis 30 % zu hoch, einzelne Stunden der Stufe 0 über 10 % daneben); die 5-Minuten-Stufe
+     * stimmt. Rückgabe wie Stufe 0: eine Zeile je Stunde (`TimeStamp` = Stundenbeginn, `Avg` = zeitgewichtetes Mittel der 5-Minuten-Zeilen).
+     * Liefert die 5-Minuten-Stufe nichts (zu alte Daten, nicht verfügbar), gilt unverändert das Stundenaggregat.
+     * Rückgabe: Array oder `false` wie bei aggregatedQuiet().
+     */
+    private function hourlyRowsQuiet(int $aid, int $vid, int $start, int $end)
+    {
+        $fine = $this->aggregatedQuiet($aid, $vid, 5, $start, $end);
+        if (is_array($fine) && count($fine) > 0) {
+            $sum = []; $dur = [];
+            foreach ($fine as $r) {
+                if (!isset($r['TimeStamp'], $r['Avg'])) { continue; }
+                $ts = (int)$r['TimeStamp'];
+                $h  = $ts - ($ts % 3600);
+                $d  = (float)($r['Duration'] ?? 300);
+                if ($d <= 0) { $d = 300.0; }
+                $sum[$h] = ($sum[$h] ?? 0.0) + (float)$r['Avg'] * $d;
+                $dur[$h] = ($dur[$h] ?? 0.0) + $d;
+            }
+            if (count($sum) > 0) {
+                ksort($sum);
+                $rows = [];
+                foreach ($sum as $h => $s) { $rows[] = ['TimeStamp' => $h, 'Avg' => $s / $dur[$h], 'Duration' => 3600]; }
+                return $rows;
+            }
+        }
+        return $this->aggregatedQuiet($aid, $vid, 0, $start, $end);
+    }
+
+    /**
+     * Die Tage mit den größten Werten aus der Tagesstufe (Stufe 1) als Kandidaten — die Tagesstufe taugt bei Leistungsvariablen nur
+     * zur Auswahl, nicht für den Wert selbst (siehe hourlyRowsQuiet). Rückgabe: [[Tagesbeginn, Stufe-1-Wert], …], größte zuerst.
+     */
+    private function topDays(array $rows, string $key, int $n): array
+    {
+        $c = [];
+        foreach ($rows as $r) {
+            if (!isset($r['TimeStamp'])) { continue; }
+            $c[] = [(int)$r['TimeStamp'], (float)($r[$key] ?? 0)];
+        }
+        usort($c, function ($a, $b) { return $b[1] <=> $a[1]; });
+        return array_slice($c, 0, $n);
+    }
+
+    /** 5-Minuten-Zeilen eines Tages; null, wenn die Stufe nichts liefert. */
+    private function fineDay(int $aid, int $vid, int $dayTs)
+    {
+        $s = strtotime('today', $dayTs);
+        $rows = $this->aggregatedQuiet($aid, $vid, 5, (int)$s, (int)$this->clampEnd($this->dayEndExclusive($s) - 1));
+        return (is_array($rows) && count($rows) > 0) ? $rows : null;
+    }
+
     /** Wie aggregatedQuiet für AC_GetLoggedValues (Rohwerte). */
     private function loggedQuiet(int $aid, int $vid, int $start, int $end, int $limit)
     {
@@ -2819,7 +2875,7 @@ class Lastprognose extends IPSModule
         if ($this->slotMinutes() === 60) {
             $profile = array_fill(0, $slots, null);
             $hits = array_fill(0, $slots, 0);
-            $rows = $this->aggregatedQuiet((int)$aid, (int)$varID, 0 /* stündlich */, (int)$start, (int)$end);
+            $rows = $this->hourlyRowsQuiet((int)$aid, (int)$varID, (int)$start, (int)$end); // Stunden aus der 5-Minuten-Stufe (Build 210)
             if (!is_array($rows) || count($rows) === 0) { return null; }
             foreach ($rows as $r) {
                 $h = (int)date('G', $r['TimeStamp']);
@@ -2942,6 +2998,14 @@ class Lastprognose extends IPSModule
         $start = strtotime('today', $ts);
         $end   = $this->clampEnd($this->dayEndExclusive($start) - 1);
 
+        // Mittel der Stundenwerte statt der Tagesstufe (Build 210): Stufe 1 rechnet bei „ein Wert je Minute“ verdichteten Variablen
+        // unzuverlässig (Archiv-Doktor 26.12.2026), 24 Stundenwerte bleiben billig. Ohne Stundenwerte gilt die Tagesstufe wie bisher.
+        $hours = $this->aggregatedQuiet((int)$aid, (int)$varID, 0 /* stündlich */, (int)$start, (int)$end);
+        if (is_array($hours) && count($hours) > 0) {
+            $sum = 0.0; $n = 0;
+            foreach ($hours as $h) { if (isset($h['Avg'])) { $sum += (float)$h['Avg']; $n++; } }
+            if ($n > 0) { return $sum / $n; }
+        }
         $rows = $this->aggregatedQuiet((int)$aid, (int)$varID, 1 /* täglich */, (int)$start, (int)$end);
         if (!is_array($rows) || count($rows) === 0) { return null; }
         return (float)$rows[0]['Avg'];
@@ -3512,8 +3576,14 @@ class Lastprognose extends IPSModule
         if ($this->isLogged($aid, $vid)) {
             $rows = $this->aggregatedQuiet((int)$aid, (int)$vid, 1 /* täglich */, (int)strtotime('-365 days'), (int)$this->clampEnd(time()));
             if (is_array($rows) && count($rows) > 0) {
+                // Die Tagesstufe dient nur zur Auswahl der fünf Tage mit dem größten Maximum (Build 210: Stufe 1 rechnet bei „ein Wert
+                // je Minute“ verdichteten Variablen unzuverlässig); der Wert selbst kommt aus der 5-Minuten-Stufe, ohne sie aus Stufe 1.
                 $max = 0.0;
-                foreach ($rows as $r) { $max = max($max, (float)$r['Max']); }
+                foreach ($this->topDays($rows, 'Max', 5) as $cand) {
+                    $fine = $this->fineDay((int)$aid, (int)$vid, $cand[0]);
+                    if ($fine === null) { $max = max($max, $cand[1]); continue; }
+                    foreach ($fine as $r) { $max = max($max, (float)($r['Max'] ?? $r['Avg'] ?? 0)); }
+                }
                 if ($max > 0 && $max < 100) { return ['factor' => 1000.0, 'source' => 'magnitude', 'detail' => (string)round($max, 1)]; }
                 if ($max >= 100) { return ['factor' => 1.0, 'source' => 'magnitude', 'detail' => (string)round($max)]; }
             }
@@ -3820,7 +3890,15 @@ class Lastprognose extends IPSModule
             foreach ($rows as $r) { $max = max($max, (float)$r['Avg'] * $wh / 1000.0); }
         } else {
             $f = $this->varPowerFactor($vid);
-            foreach ($rows as $r) { $max = max($max, (float)$r['Avg'] * $f * 24.0 / 1000.0); }
+            // Tagesstufe nur zur Auswahl der acht Tage mit dem größten Ø; den Tagesverbrauch rechnet die 5-Minuten-Stufe (Build 210,
+            // Stufe 1 war bei „ein Wert je Minute“ verdichteten Variablen bis 30 % zu hoch). Ohne sie bleibt der Wert der Tagesstufe.
+            foreach ($this->topDays($rows, 'Avg', 8) as $cand) {
+                $fine = $this->fineDay((int)$aid, (int)$vid, $cand[0]);
+                if ($fine === null) { $max = max($max, $cand[1] * $f * 24.0 / 1000.0); continue; }
+                $wh = 0.0;
+                foreach ($fine as $r) { $d = (float)($r['Duration'] ?? 300); $wh += (float)($r['Avg'] ?? 0) * ($d > 0 ? $d : 300.0) / 3600.0; }
+                $max = max($max, $wh * $f / 1000.0);
+            }
         }
         if ($max <= 0) { return null; }
         $this->maxDayKwhCache = $max;

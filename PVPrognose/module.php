@@ -148,8 +148,9 @@ class PVPrognose extends IPSModule
     // „Was ist neu"-Banner — Vergleich läuft gegen den STRING NEWS_VERSION,
     // jede Erhöhung zeigt den Banner erneut, bis bestätigt. Nur bei
     // nutzerrelevanten Änderungsrunden hochziehen, nicht bei jedem Patch.
-    private const NEWS_VERSION = '0.31 (Build 209)';
+    private const NEWS_VERSION = '0.31 (Build 210)';
     private const NEWS_ITEMS = [
+        '📊 Improved: measured values from the archive. Symcon\'s hourly and daily archive values are unreliable for power variables that are compacted to one value per minute (the daily value up to 30 % too high, single hours more than 10 % off). The module now reads the 5-minute values for the measured yield (forecast accuracy, self-calibration, time-of-day corrections) and for the unit detection W/kW. Nothing to do; if the 5-minute values are missing, it falls back to the old values.',
         '🔑 New: test licenses with an expiry date. Only relevant for plants above 30 kWp / 30 kW: such a key is valid until the date it names, and the form shows that date. All NRG-Stack modules on this Symcon should be up to date, otherwise a test key may be reported as invalid.',
         '📷 Changed: snow on the modules from FrigateHub. A camera observation that is not calibrated (the detection of FrigateHub is not yet) no longer changes the snow warning from the weather forecast, so a wrong “free” cannot cancel a warning. The switch “Take snow into account” works for today as before.',
         '📏 Fixed: the automatic unit detection (W/kW) of the measured power. It looked only at the last 7 days; a W variable that stayed under 100 W for a week (snow on the modules, dark weeks) was read as kW and the values came out 1000 times too large. Now the whole last year counts, and the suffix of the presentation (Symcon 9.1) is read as well. Nothing to do; if you choose the unit by hand, nothing changes for you.',
@@ -5450,7 +5451,7 @@ class PVPrognose extends IPSModule
 
         $start = strtotime('today', $ts);
         $end   = $this->clampEnd($this->dayEndExclusive($start) - 1);
-        $rows  = $this->aggregatedValuesQuiet($aid, $varID, 0, $start, $end); // stündlich
+        $rows  = $this->hourlyRowsQuiet($aid, $varID, $start, $end); // stündlich, aus der 5-Minuten-Stufe (Build 210)
         if (!is_array($rows) || count($rows) === 0) { return null; }
         $f  = $this->varPowerFactor($varID); // Einheit → W
         $inv = $this->powerVarInverted($varID);
@@ -5501,6 +5502,38 @@ class PVPrognose extends IPSModule
         $rows = AC_GetAggregatedValues($aid, $vid, $level, $start, $end, 0);
         restore_error_handler();
         return $rows;
+    }
+
+    /**
+     * Stundenzeilen einer Leistungsvariablen aus der 5-Minuten-Stufe (Build 210). Die Stunden- und Tagesstufe des Archivs rechnen bei
+     * Variablen, die mit „ein Wert je Minute“ verdichtet sind, nicht zuverlässig (Fund Archiv-Doktor 26.12.2026: auf Dietmars Anlage
+     * Tagessumme der Stufe 1 bis 30 % zu hoch, einzelne Stunden der Stufe 0 über 10 % daneben); die 5-Minuten-Stufe stimmt.
+     * Rückgabe wie Stufe 0: eine Zeile je Stunde (`TimeStamp` = Stundenbeginn, `Avg` = zeitgewichtetes Mittel der 5-Minuten-Zeilen).
+     * Liefert die 5-Minuten-Stufe nichts (zu alte Daten, nicht verfügbar), gilt unverändert das Stundenaggregat.
+     * Rückgabe: Array oder `false` wie bei aggregatedValuesQuiet().
+     */
+    private function hourlyRowsQuiet(int $aid, int $vid, int $start, int $end)
+    {
+        $fine = $this->aggregatedValuesQuiet($aid, $vid, 5, $start, $end);
+        if (is_array($fine) && count($fine) > 0) {
+            $sum = []; $dur = [];
+            foreach ($fine as $r) {
+                if (!isset($r['TimeStamp'], $r['Avg'])) { continue; }
+                $ts = (int)$r['TimeStamp'];
+                $h  = $ts - ($ts % 3600);
+                $d  = (float)($r['Duration'] ?? 300);
+                if ($d <= 0) { $d = 300.0; }
+                $sum[$h] = ($sum[$h] ?? 0.0) + (float)$r['Avg'] * $d;
+                $dur[$h] = ($dur[$h] ?? 0.0) + $d;
+            }
+            if (count($sum) > 0) {
+                ksort($sum);
+                $rows = [];
+                foreach ($sum as $h => $s) { $rows[] = ['TimeStamp' => $h, 'Avg' => $s / $dur[$h], 'Duration' => 3600]; }
+                return $rows;
+            }
+        }
+        return $this->aggregatedValuesQuiet($aid, $vid, 0, $start, $end);
     }
 
     /** Archive-Control-Instanz (0 = keine vorhanden). */
@@ -5677,7 +5710,7 @@ class PVPrognose extends IPSModule
             if (isset($seen[$vid])) { continue; }   // dieselbe Variable in mehreren Zeilen: nur einmal zählen
             $seen[$vid] = true;
             if (!$this->isLogged($aid, $vid)) { continue; }
-            $rows = $this->aggregatedValuesQuiet($aid, $vid, 0 /* stündlich */, $start, $end);
+            $rows = $this->hourlyRowsQuiet($aid, $vid, $start, $end); // stündlich, aus der 5-Minuten-Stufe (Build 210)
             if (!is_array($rows) || count($rows) === 0) { continue; }
             $f = $this->varPowerFactor($vid);
             $inv = $this->powerVarInverted($vid);
@@ -5818,7 +5851,20 @@ class PVPrognose extends IPSModule
                 $max = 0.0;
                 // Betrag des Extremwerts: bei negativer Erzeugung (Vorzeichen umkehren) ist das Tagesminimum der
                 // große Wert, das Maximum nur der kleine Standby-Bezug.
-                foreach ($rows as $r) { $max = max($max, (float)$r['Max'], abs((float)($r['Min'] ?? 0))); }
+                // Die Tagesstufe dient nur zur Auswahl der fünf Tage mit dem größten Betrag (Build 210: Stufe 1 rechnet bei „ein Wert je
+                // Minute“ verdichteten Variablen unzuverlässig); der Wert selbst kommt aus der 5-Minuten-Stufe, ohne sie aus Stufe 1.
+                $cand = [];
+                foreach ($rows as $r) {
+                    if (!isset($r['TimeStamp'])) { continue; }
+                    $cand[] = [(int)$r['TimeStamp'], max((float)($r['Max'] ?? 0), abs((float)($r['Min'] ?? 0)))];
+                }
+                usort($cand, function ($a, $b) { return $b[1] <=> $a[1]; });
+                foreach (array_slice($cand, 0, 5) as $c) {
+                    $dayStart = strtotime('today', $c[0]);
+                    $fine = $this->aggregatedValuesQuiet($aid, $vid, 5, $dayStart, $this->clampEnd($this->dayEndExclusive($dayStart) - 1));
+                    if (!is_array($fine) || count($fine) === 0) { $max = max($max, $c[1]); continue; }
+                    foreach ($fine as $r) { $max = max($max, (float)($r['Max'] ?? $r['Avg'] ?? 0), abs((float)($r['Min'] ?? 0))); }
+                }
                 if ($max > 0 && $max < 100) { return ['factor' => 1000.0, 'source' => 'magnitude', 'detail' => (string)round($max, 1)]; }
                 if ($max >= 100) { return ['factor' => 1.0, 'source' => 'magnitude', 'detail' => (string)round($max)]; }
             }
